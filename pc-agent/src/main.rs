@@ -1,0 +1,78 @@
+#![windows_subsystem = "windows"]
+
+mod audio;
+mod collectors;
+mod config;
+mod daemon;
+mod media;
+mod nvml;
+mod tray;
+mod ui;
+mod weather;
+
+use serde_json::json;
+use std::env;
+use std::path::PathBuf;
+use std::thread;
+use std::time::Duration;
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+
+    let dump_ui_path = args
+        .iter()
+        .position(|a| a == "--dump-ui")
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from);
+
+    let is_settings = args.iter().any(|a| a == "--settings") || dump_ui_path.is_some();
+    let is_autostart = args.iter().any(|a| a == "--autostart" || a == "--tray" || a == "--silent");
+    let is_once = args.iter().any(|a| a == "--once");
+
+    if is_once {
+        let cfg = config::load_config();
+        let media = media::MediaWatcher::new();
+        let weather = weather::WeatherWatcher::new(&cfg.city);
+        let audio = audio::AudioController::new();
+        let ping = collectors::PingWatcher::new();
+        let cpu_temp = collectors::PawnIOCpuTempReader::new();
+        let mut sampler = collectors::Sampler::new();
+        thread::sleep(Duration::from_millis(900));
+        let pkt = sampler.sample(&cfg, &media, &weather, &audio, &cpu_temp, &ping);
+        if let Some(out_idx) = args.iter().position(|a| a == "--out") {
+            if let Some(p) = args.get(out_idx + 1) {
+                if let Ok(js) = serde_json::to_string_pretty(&pkt) {
+                    let _ = std::fs::write(p, js);
+                }
+            }
+        }
+        return;
+    }
+
+    if is_settings {
+        if !daemon::is_daemon_running() {
+            if let Ok(exe) = env::current_exe() {
+                let _ = std::process::Command::new(exe).arg("--autostart").spawn();
+                for _ in 0..15 {
+                    thread::sleep(Duration::from_millis(120));
+                    if daemon::is_daemon_running() {
+                        break;
+                    }
+                }
+            }
+        }
+        ui::run_settings_window(dump_ui_path);
+        return;
+    }
+
+    if daemon::is_daemon_running() {
+        if !is_autostart {
+            let _ = daemon::ipc_request(&json!({"op": "open_settings"}));
+        }
+        return;
+    }
+
+    if let Some(shared) = daemon::start_daemon_threads(!is_autostart) {
+        tray::run_win32_tray_loop(shared);
+    }
+}

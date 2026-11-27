@@ -1,0 +1,522 @@
+use crate::audio::AudioController;
+use crate::collectors::{
+    discover_boards_on_lan, execute_shortcut, PawnIOCpuTempReader, PingWatcher, Sampler,
+};
+use crate::config::{
+    is_autostart_enabled, load_config, save_config, set_autostart_enabled, AgentConfig,
+    BoardSettings, DaemonSnapshot, DiscoveredBoard, LivePreview, DEFAULT_BOARD_PORT, IPC_PORT,
+};
+use crate::media::MediaWatcher;
+use crate::weather::{search_cities_open_meteo, WeatherWatcher};
+
+use serde_json::json;
+use std::env;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub struct DaemonShared {
+    pub cfg: Mutex<AgentConfig>,
+    pub connected: AtomicBool,
+    pub active_target: Mutex<String>,
+    pub discovered: Mutex<Vec<DiscoveredBoard>>,
+    pub preview: Mutex<LivePreview>,
+    pub pending_board_push: AtomicBool,
+    pub force_reconnect: AtomicBool,
+    pub stop_flag: AtomicBool,
+    pub ui_child: Mutex<Option<Child>>,
+}
+
+impl DaemonShared {
+    pub fn new(initial: AgentConfig) -> Arc<Self> {
+        let tgt = initial.board_target.clone();
+        Arc::new(Self {
+            cfg: Mutex::new(initial),
+            connected: AtomicBool::new(false),
+            active_target: Mutex::new(tgt),
+            discovered: Mutex::new(Vec::new()),
+            preview: Mutex::new(LivePreview::default()),
+            pending_board_push: AtomicBool::new(false),
+            force_reconnect: AtomicBool::new(false),
+            stop_flag: AtomicBool::new(false),
+            ui_child: Mutex::new(None),
+        })
+    }
+
+    pub fn open_settings_window(&self) {
+        let mut guard = self.ui_child.lock().unwrap();
+        if let Some(ref mut child) = *guard {
+            if let Ok(None) = child.try_wait() {
+                // La finestra Impostazioni e' gia' aperta
+                return;
+            }
+        }
+        if let Ok(exe) = env::current_exe() {
+            if let Ok(child) = Command::new(exe).arg("--settings").spawn() {
+                *guard = Some(child);
+            }
+        }
+    }
+}
+
+pub fn ipc_request(req: &serde_json::Value) -> Option<serde_json::Value> {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, IPC_PORT));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(350)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(4500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1000)));
+    let mut line = serde_json::to_string(req).ok()?;
+    line.push('\n');
+    stream.write_all(line.as_bytes()).ok()?;
+    stream.flush().ok()?;
+
+    let mut reader = BufReader::new(stream);
+    let mut resp = String::new();
+    reader.read_line(&mut resp).ok()?;
+    serde_json::from_str(resp.trim()).ok()
+}
+
+pub fn is_daemon_running() -> bool {
+    ipc_request(&json!({"op": "ping"}))
+        .and_then(|v| v.get("ok").and_then(|b| b.as_bool()))
+        .unwrap_or(false)
+}
+
+fn parse_target_sockaddr(target: &str) -> Option<SocketAddr> {
+    if let Ok(sa) = target.parse::<SocketAddr>() {
+        return Some(sa);
+    }
+    let (host, port_s) = target.rsplit_once(':').unwrap_or((target, "7777"));
+    let port: u16 = port_s.parse().unwrap_or(DEFAULT_BOARD_PORT);
+    use std::net::ToSocketAddrs;
+    (host, port).to_socket_addrs().ok()?.find(|a| a.is_ipv4())
+}
+
+fn interval_from_idx(idx: i32) -> f64 {
+    match idx {
+        1 => 1.0,
+        2 => 2.0,
+        _ => 0.5,
+    }
+}
+
+fn format_board_cfg_cmd(b: &BoardSettings, cpu_temp: bool) -> String {
+    json!({
+        "cmd": "set_board_cfg",
+        "theme": b.theme,
+        "accent": b.accent,
+        "lang": b.lang,
+        "brightness": b.brightness,
+        "auto_ambient": b.auto_ambient,
+        "warn_temp_c": b.warn_temp_c,
+        "interval_idx": b.interval_idx,
+        "cpu_temp": cpu_temp,
+        "flip_180": b.flip_180,
+    })
+    .to_string()
+}
+
+pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>> {
+    let ipc_listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, IPC_PORT))).ok()?;
+
+    let initial_cfg = load_config();
+    let shared = DaemonShared::new(initial_cfg.clone());
+
+    let media = Arc::new(MediaWatcher::new());
+    let weather = Arc::new(WeatherWatcher::new(&initial_cfg.city));
+    let audio = Arc::new(AudioController::new());
+    let ping = Arc::new(PingWatcher::new());
+    let cpu_temp = Arc::new(PawnIOCpuTempReader::new());
+    cpu_temp.set_enabled(initial_cfg.cpu_temp);
+
+    // 1. Thread IPC locale (127.0.0.1:18765) per dialogare con la finestra nativa Settings
+    {
+        let sh = Arc::clone(&shared);
+        let wx = Arc::clone(&weather);
+        let aud = Arc::clone(&audio);
+        let med = Arc::clone(&media);
+        let ctemp = Arc::clone(&cpu_temp);
+
+        thread::spawn(move || {
+            for incoming in ipc_listener.incoming() {
+                let Ok(stream) = incoming else { continue };
+                let sh2 = Arc::clone(&sh);
+                let wx2 = Arc::clone(&wx);
+                let aud2 = Arc::clone(&aud);
+                let med2 = Arc::clone(&med);
+                let ct2 = Arc::clone(&ctemp);
+
+                thread::spawn(move || {
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                    let mut reader = BufReader::new(&stream);
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).is_err() {
+                        return;
+                    }
+                    let Ok(req) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+                        return;
+                    };
+                    let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
+                    let reply = match op {
+                        "ping" => json!({"ok": true}),
+                        "open_settings" => {
+                            sh2.open_settings_window();
+                            json!({"ok": true})
+                        }
+                        "get_snapshot" => {
+                            let snap = DaemonSnapshot {
+                                connected: sh2.connected.load(Ordering::Relaxed),
+                                active_target: sh2.active_target.lock().unwrap().clone(),
+                                autostart: is_autostart_enabled(),
+                                cfg: sh2.cfg.lock().unwrap().clone(),
+                                discovered: sh2.discovered.lock().unwrap().clone(),
+                                preview: sh2.preview.lock().unwrap().clone(),
+                            };
+                            json!({"ok": true, "snapshot": snap})
+                        }
+                        "update_pc_cfg" => {
+                            if let Some(autostart) = req.get("autostart").and_then(|v| v.as_bool()) {
+                                set_autostart_enabled(autostart);
+                            }
+                            if let Some(new_cfg_val) = req.get("cfg") {
+                                if let Ok(mut new_cfg) = serde_json::from_value::<AgentConfig>(new_cfg_val.clone()) {
+                                    new_cfg.normalize();
+                                    let (target_changed, city, cpu_t) = {
+                                        let mut cur = sh2.cfg.lock().unwrap();
+                                        let t_ch = cur.board_target != new_cfg.board_target
+                                            || cur.auto_discover != new_cfg.auto_discover;
+                                        new_cfg.board = cur.board.clone();
+                                        *cur = new_cfg.clone();
+                                        save_config(&cur);
+                                        (t_ch, cur.city.clone(), cur.cpu_temp)
+                                    };
+                                    wx2.set_city(&city);
+                                    ct2.set_enabled(cpu_t);
+                                    if target_changed {
+                                        sh2.force_reconnect.store(true, Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                            json!({"ok": true})
+                        }
+                        "push_board_cfg" => {
+                            if let Some(b_val) = req.get("board") {
+                                if let Ok(b_cfg) = serde_json::from_value::<BoardSettings>(b_val.clone()) {
+                                    let mut cur = sh2.cfg.lock().unwrap();
+                                    cur.board = b_cfg;
+                                    cur.interval = interval_from_idx(cur.board.interval_idx);
+                                    if let Some(ct) = req.get("cpu_temp").and_then(|v| v.as_bool()) {
+                                        cur.cpu_temp = ct;
+                                        ct2.set_enabled(ct);
+                                    }
+                                    save_config(&cur);
+                                    sh2.pending_board_push.store(true, Ordering::Relaxed);
+                                }
+                            }
+                            json!({"ok": true})
+                        }
+                        "discover_now" => {
+                            let found = discover_boards_on_lan(DEFAULT_BOARD_PORT, 350);
+                            *sh2.discovered.lock().unwrap() = found.clone();
+                            json!({"ok": true, "boards": found})
+                        }
+                        "search_city" => {
+                            let q = req.get("q").and_then(|v| v.as_str()).unwrap_or("");
+                            let results = search_cities_open_meteo(q);
+                            json!({"ok": true, "results": results})
+                        }
+                        "test_shortcut" => {
+                            let sc_id = req.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                            let cfg_snap = if let Some(c_val) = req.get("cfg") {
+                                serde_json::from_value::<AgentConfig>(c_val.clone())
+                                    .unwrap_or_else(|_| sh2.cfg.lock().unwrap().clone())
+                            } else {
+                                sh2.cfg.lock().unwrap().clone()
+                            };
+                            execute_shortcut(sc_id, &cfg_snap, &aud2, &med2);
+                            json!({"ok": true})
+                        }
+                        "quit" => {
+                            sh2.stop_flag.store(true, Ordering::Relaxed);
+                            json!({"ok": true})
+                        }
+                        _ => json!({"ok": false}),
+                    };
+                    if let Ok(mut out) = serde_json::to_string(&reply) {
+                        out.push('\n');
+                        let mut w = &stream;
+                        let _ = w.write_all(out.as_bytes());
+                    }
+                });
+            }
+        });
+    }
+
+    // 2. Thread principale di campionamento + connessione TCP + Auto-Discovery UDP
+    {
+        let sh = Arc::clone(&shared);
+        thread::spawn(move || {
+            let mut sampler = Sampler::new();
+            let mut sock: Option<TcpStream> = None;
+            let mut rx_buf: Vec<u8> = Vec::with_capacity(2048);
+            let mut next_conn_try = Instant::now();
+            let mut last_discover = Instant::now() - Duration::from_secs(10);
+
+            while !sh.stop_flag.load(Ordering::Relaxed) {
+                let tick_start = Instant::now();
+
+                if sh.force_reconnect.swap(false, Ordering::Relaxed) {
+                    sock = None;
+                    sh.connected.store(false, Ordering::Relaxed);
+                    rx_buf.clear();
+                    next_conn_try = Instant::now();
+                }
+
+                let cfg_snap = sh.cfg.lock().unwrap().clone();
+                let pkt = sampler.sample(&cfg_snap, &media, &weather, &audio, &cpu_temp, &ping);
+
+                // Aggiorna anteprima live per la finestra Settings
+                {
+                    let mut pv = sh.preview.lock().unwrap();
+                    pv.cpu_load = pkt.cpu.load;
+                    pv.cpu_temp = pkt.cpu.temp;
+                    pv.ram_used_gb = pkt.ram.used_gb;
+                    if let Some(ref g) = pkt.gpu {
+                        pv.gpu_name = g.name.clone();
+                        pv.gpu_load = g.load;
+                        pv.gpu_temp = g.temp;
+                    }
+                    pv.ping_ms = pkt.net.ping_ms;
+                    if let Some(ref w) = pkt.weather {
+                        pv.weather_summary = format!("{} · {:.1}°C", w.city, w.temp);
+                    }
+                }
+
+                // Gestione connessione TCP + Auto-Discovery Wi-Fi/LAN
+                if sock.is_none() && Instant::now() >= next_conn_try {
+                    let mut candidate = cfg_snap.board_target.clone();
+
+                    if cfg_snap.auto_discover && last_discover.elapsed() >= Duration::from_secs(3) {
+                        last_discover = Instant::now();
+                        let found = discover_boards_on_lan(DEFAULT_BOARD_PORT, 240);
+                        if let Some(best) = found.first() {
+                            candidate = format!("{}:{}", best.ip, best.port);
+                        }
+                        *sh.discovered.lock().unwrap() = found;
+                    }
+
+                    if let Some(sa) = parse_target_sockaddr(&candidate) {
+                        if let Ok(s) = TcpStream::connect_timeout(&sa, Duration::from_millis(1200)) {
+                            let _ = s.set_nodelay(true);
+                            let _ = s.set_write_timeout(Some(Duration::from_millis(1500)));
+                            let _ = s.set_nonblocking(true);
+                            media.request_art_resend();
+                            *sh.active_target.lock().unwrap() = candidate;
+                            sh.connected.store(true, Ordering::Relaxed);
+                            rx_buf.clear();
+                            sock = Some(s);
+                        } else {
+                            next_conn_try = Instant::now() + Duration::from_secs(2);
+                        }
+                    } else {
+                        next_conn_try = Instant::now() + Duration::from_secs(3);
+                    }
+                }
+
+                if let Some(mut s) = sock.take() {
+                    let mut io_ok = true;
+
+                    // Se ci sono modifiche alle impostazioni board fatte da PC, inviale subito!
+                    if sh.pending_board_push.swap(false, Ordering::Relaxed) {
+                        let cur = sh.cfg.lock().unwrap().clone();
+                        let mut cmd_line = format_board_cfg_cmd(&cur.board, cur.cpu_temp);
+                        cmd_line.push('\n');
+                        let _ = s.set_nonblocking(false);
+                        if s.write_all(cmd_line.as_bytes()).is_err() {
+                            io_ok = false;
+                            sh.pending_board_push.store(true, Ordering::Relaxed);
+                        }
+                        let _ = s.set_nonblocking(true);
+                    }
+
+                    if io_ok {
+                        if let Ok(mut json_line) = serde_json::to_string(&pkt) {
+                            let sent_art_id = pkt
+                                .media
+                                .as_ref()
+                                .and_then(|m| m.art_b64.as_ref().map(|_| m.art_id))
+                                .unwrap_or(0);
+                            json_line.push('\n');
+                            let _ = s.set_nonblocking(false);
+                            if s.write_all(json_line.as_bytes()).is_ok() {
+                                if sent_art_id > 0 {
+                                    media.ack_art_sent(sent_art_id);
+                                }
+                            } else {
+                                io_ok = false;
+                            }
+                            let _ = s.set_nonblocking(true);
+                        }
+                    }
+
+                    // Leggi eventuali comandi inviati dalla board (non bloccante)
+                    if io_ok {
+                        let mut tmp = [0u8; 1024];
+                        loop {
+                            match s.read(&mut tmp) {
+                                Ok(0) => {
+                                    io_ok = false;
+                                    break;
+                                }
+                                Ok(n) => {
+                                    rx_buf.extend_from_slice(&tmp[..n]);
+                                    while let Some(pos) = rx_buf.iter().position(|&b| b == b'\n') {
+                                        let raw_line: Vec<u8> = rx_buf.drain(..=pos).collect();
+                                        let txt = String::from_utf8_lossy(&raw_line);
+                                        if let Ok(cmd) = serde_json::from_str::<serde_json::Value>(txt.trim()) {
+                                            handle_board_cmd(
+                                                &cmd,
+                                                &sh,
+                                                &media,
+                                                &audio,
+                                                &weather,
+                                                &cpu_temp,
+                                            );
+                                        }
+                                    }
+                                }
+                                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                                Err(_) => {
+                                    io_ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if io_ok {
+                        sock = Some(s);
+                    } else {
+                        sh.connected.store(false, Ordering::Relaxed);
+                        rx_buf.clear();
+                        next_conn_try = Instant::now() + Duration::from_secs(1);
+                    }
+                }
+
+                let interval_dur = Duration::from_secs_f64(sh.cfg.lock().unwrap().interval.clamp(0.2, 5.0));
+                let elapsed = tick_start.elapsed();
+                if elapsed < interval_dur {
+                    thread::sleep(interval_dur - elapsed);
+                }
+            }
+
+            cpu_temp.close();
+        });
+    }
+
+    if open_ui_on_start {
+        shared.open_settings_window();
+    }
+
+    Some(shared)
+}
+
+fn handle_board_cmd(
+    cmd: &serde_json::Value,
+    sh: &Arc<DaemonShared>,
+    media: &MediaWatcher,
+    audio: &AudioController,
+    weather: &WeatherWatcher,
+    cpu_temp: &PawnIOCpuTempReader,
+) {
+    let ctype = cmd.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
+    match ctype {
+        "media" => {
+            if let Some(act) = cmd.get("action").and_then(|v| v.as_str()) {
+                media.send_action(act);
+            }
+        }
+        "audio" => {
+            let tid = cmd.get("target").and_then(|v| v.as_str()).unwrap_or("master");
+            if cmd.get("toggle_mute").and_then(|v| v.as_bool()) == Some(true) {
+                audio.toggle_mute(tid);
+            } else if let Some(v) = cmd.get("vol").and_then(|v| v.as_i64()) {
+                audio.set_volume(tid, v as i32);
+            }
+        }
+        "shortcut" => {
+            if let Some(id) = cmd.get("id").and_then(|v| v.as_str()) {
+                let snap = sh.cfg.lock().unwrap().clone();
+                execute_shortcut(id, &snap, audio, media);
+            }
+        }
+        "open_web_config" => {
+            // Il pulsante "App PC" sulla board apre direttamente la finestra nativa delle Impostazioni!
+            sh.open_settings_window();
+        }
+        "set_city" => {
+            if let Some(c) = cmd.get("city").and_then(|v| v.as_str()) {
+                let c = c.trim();
+                if !c.is_empty() {
+                    {
+                        let mut g = sh.cfg.lock().unwrap();
+                        g.city = c.to_string();
+                        save_config(&g);
+                    }
+                    weather.set_city(c);
+                }
+            }
+        }
+        "set_agent" => {
+            let mut new_ct = None;
+            {
+                let mut g = sh.cfg.lock().unwrap();
+                if let Some(intv) = cmd.get("interval").and_then(|v| v.as_f64()) {
+                    g.interval = intv.clamp(0.2, 5.0);
+                }
+                if let Some(ct) = cmd.get("cpu_temp").and_then(|v| v.as_bool()) {
+                    g.cpu_temp = ct;
+                    new_ct = Some(ct);
+                }
+                save_config(&g);
+            }
+            if let Some(ct) = new_ct {
+                cpu_temp.set_enabled(ct);
+            }
+        }
+        "board_state" => {
+            // Aggiorna la copia locale dello stato della board (se non stiamo per sovrascriverla da PC)
+            if !sh.pending_board_push.load(Ordering::Relaxed) {
+                let mut new_ct = None;
+                {
+                    let mut g = sh.cfg.lock().unwrap();
+                    if let Some(v) = cmd.get("theme").and_then(|v| v.as_i64()) { g.board.theme = v as i32; }
+                    if let Some(v) = cmd.get("accent").and_then(|v| v.as_i64()) { g.board.accent = v as i32; }
+                    if let Some(v) = cmd.get("lang").and_then(|v| v.as_i64()) { g.board.lang = v as i32; }
+                    if let Some(v) = cmd.get("brightness").and_then(|v| v.as_i64()) { g.board.brightness = v as i32; }
+                    if let Some(v) = cmd.get("auto_ambient").and_then(|v| v.as_i64()) { g.board.auto_ambient = v as i32; }
+                    if let Some(v) = cmd.get("warn_temp_c").and_then(|v| v.as_i64()) { g.board.warn_temp_c = v as i32; }
+                    if let Some(v) = cmd.get("interval_idx").and_then(|v| v.as_i64()) { g.board.interval_idx = v as i32; }
+                    if let Some(v) = cmd.get("flip_180").and_then(|v| v.as_bool()) { g.board.flip_180 = v; }
+                    if let Some(intv) = cmd.get("interval").and_then(|v| v.as_f64()) {
+                        g.interval = intv.clamp(0.2, 5.0);
+                    }
+                    if let Some(ct) = cmd.get("cpu_temp").and_then(|v| v.as_bool()) {
+                        if g.cpu_temp != ct {
+                            g.cpu_temp = ct;
+                            new_ct = Some(ct);
+                        }
+                    }
+                    save_config(&g);
+                }
+                if let Some(ct) = new_ct {
+                    cpu_temp.set_enabled(ct);
+                }
+            }
+        }
+        _ => {}
+    }
+}

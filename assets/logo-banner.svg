@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="210" viewBox="0 0 880 210" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="880" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CFE4FA"/>
+      <stop offset="48%" stop-color="#E7F2FC"/>
+      <stop offset="100%" stop-color="#F5F9FE"/>
+    </linearGradient>
+    <radialGradient id="orbBlue" cx="0.18" cy="0.2" r="0.55">
+      <stop offset="0%" stop-color="#6EB2FF" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#6EB2FF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orbRose" cx="0.88" cy="0.85" r="0.48">
+      <stop offset="0%" stop-color="#C88CFF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#C88CFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="iconTile" x1="48" y1="45" x2="168" y2="165" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#E3EFFC" stop-opacity="0.82"/>
+    </linearGradient>
+    <linearGradient id="accGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0A6CF0"/>
+      <stop offset="100%" stop-color="#3B95FF"/>
+    </linearGradient>
+    <filter id="softShadow" x="30" y="32" width="156" height="156" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#183A62" flood-opacity="0.12"/>
+    </filter>
+  </defs>
+
+  <!-- Frosted Liquid Glass Hero Card -->
+  <rect x="4" y="4" width="872" height="202" rx="28" fill="url(#bgGrad)" stroke="#FFFFFF" stroke-width="2"/>
+  <rect x="4" y="4" width="872" height="202" rx="28" fill="url(#orbBlue)"/>
+  <rect x="4" y="4" width="872" height="202" rx="28" fill="url(#orbRose)"/>
+  <rect x="5" y="5" width="870" height="200" rx="27" stroke="#1E4B7A" stroke-opacity="0.08" stroke-width="1"/>
+
+  <!-- Left Squircle Emblem -->
+  <g filter="url(#softShadow)">
+    <rect x="48" y="45" width="120" height="120" rx="30" fill="url(#iconTile)" stroke="#FFFFFF" stroke-width="2"/>
+  </g>
+  <!-- 270-degree Gauge Track & Active Arc -->
+  <path d="M 80 133 A 40 40 0 1 1 136 133" stroke="#C5DBF2" stroke-width="7" stroke-linecap="round"/>
+  <path d="M 80 133 A 40 40 0 1 1 132 76" stroke="url(#accGrad)" stroke-width="7" stroke-linecap="round"/>
+  <!-- Geometric Twin-Capsule Brand Mark -->
+  <line x1="95" y1="118" x2="109" y2="92" stroke="#0A6CF0" stroke-width="6.5" stroke-linecap="round"/>
+  <line x1="112" y1="118" x2="122" y2="98" stroke="#479BFF" stroke-width="6.5" stroke-linecap="round"/>
+  <circle cx="147" cy="144" r="8" fill="#129458" stroke="#FFFFFF" stroke-width="3"/>
+
+  <!-- Typography & Pill Badges -->
+  <text x="198" y="86" fill="#0E2238" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.8">
+    Desk Panel MP157
+  </text>
+  <text x="199" y="116" fill="#4B627C" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="400">
+    Liquid Glass PC Telemetry, Audio Deck &amp; Media Control on STM32MP157F-DK2
+  </text>
+
+  <!-- Feature Pills -->
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600">
+    <rect x="198" y="136" width="136" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.82" stroke="#FFFFFF"/>
+    <text x="266" y="154" text-anchor="middle" fill="#0A6CF0">STM32MP157F-DK2</text>
+
+    <rect x="344" y="136" width="124" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.82" stroke="#FFFFFF"/>
+    <text x="406" y="154" text-anchor="middle" fill="#0E2238">C11 · LVGL v9.2</text>
+
+    <rect x="478" y="136" width="142" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.82" stroke="#FFFFFF"/>
+    <text x="549" y="154" text-anchor="middle" fill="#0E2238">Rust Native Agent</text>
+
+    <rect x="630" y="136" width="138" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.82" stroke="#FFFFFF"/>
+    <text x="699" y="154" text-anchor="middle" fill="#129458">Wi-Fi Auto-Discovery</text>
+  </g>
+</svg>

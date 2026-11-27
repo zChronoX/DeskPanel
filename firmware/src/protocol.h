@@ -1,0 +1,147 @@
+#ifndef DP_PROTOCOL_H
+#define DP_PROTOCOL_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define DP_WEATHER_MAX_DAYS 5
+#define DP_AUDIO_MAX_CH     6
+#define DP_SHORTCUT_MAX     8
+#define DP_CPU_MAX_CORES    32
+
+typedef struct {
+    char id[24];
+    char name[24];
+    int  vol;
+    bool mute;
+} dp_audio_ch_t;
+
+typedef struct {
+    char id[16];
+    char title[32];
+    char sub[24];
+} dp_shortcut_t;
+
+typedef struct {
+    int version;
+    char host[48];
+    double ts;
+
+    /* CPU */
+    float cpu_load;
+    int cpu_freq_mhz;
+    float cpu_temp;
+    bool has_cpu_freq;
+    bool has_cpu_temp;
+    int cpu_core_cnt;
+    uint8_t cpu_cores[DP_CPU_MAX_CORES];
+
+    /* RAM */
+    float ram_used_pct;
+    float ram_used_gb;
+    float ram_total_gb;
+
+    /* GPU */
+    bool has_gpu;
+    char gpu_name[64];
+    float gpu_load;
+    float gpu_temp;
+    int gpu_vram_used_mb;
+    int gpu_vram_total_mb;
+    float gpu_power_w;
+    int gpu_fan_pct;
+    int gpu_clock_mhz;
+    bool has_gpu_temp;
+    bool has_gpu_power;
+    bool has_gpu_fan;
+    bool has_gpu_clock;
+
+    /* Rete */
+    float net_up_kbps;
+    float net_down_kbps;
+    bool has_net_ping;
+    int net_ping_ms;
+    bool net_ping_loss;
+
+    /* Disco */
+    float disk_read_mbps;
+    float disk_write_mbps;
+    float disk_sys_used_pct;
+    bool has_disk_rw;
+    bool has_disk_sys;
+
+    /* Batteria */
+    bool has_battery;
+    int battery_pct;
+    bool battery_plugged;
+
+    /* Sessione multimediale + volume associato */
+    bool has_media;
+    char media_app[32];
+    char media_title[96];
+    char media_artist[72];
+    bool media_playing;
+    int media_pos_s;
+    int media_dur_s;
+    int media_art_id;
+    bool has_media_art_rgb;
+    uint8_t media_art_rgb[3];
+    bool has_media_vol;
+    char media_vol_id[24];
+    char media_vol_name[24];
+    int media_vol;
+    bool media_mute;
+
+    /* Meteo Open-Meteo */
+    bool has_weather;
+    char weather_city[40];
+    float weather_temp;
+    int weather_code;
+    int weather_hum;
+    float weather_wind_kmh;
+    float weather_hi;
+    float weather_lo;
+    int weather_days_cnt;
+    int weather_d_wday[DP_WEATHER_MAX_DAYS];
+    int weather_d_code[DP_WEATHER_MAX_DAYS];
+    int weather_d_hi[DP_WEATHER_MAX_DAYS];
+    int weather_d_lo[DP_WEATHER_MAX_DAYS];
+
+    /* Mixer Audio per-app (Master + fino a 5 app) */
+    int audio_cnt;
+    dp_audio_ch_t audio_ch[DP_AUDIO_MAX_CH];
+
+    /* Shortcuts configurati sul PC */
+    int shortcut_cnt;
+    dp_shortcut_t shortcuts[DP_SHORTCUT_MAX];
+
+    /* Stato ricezione */
+    bool valid;
+    uint32_t rx_tick_ms;
+} dp_metrics_t;
+
+typedef struct {
+    bool has_theme;
+    int  theme_mode;
+    bool has_accent;
+    int  accent;
+    bool has_lang;
+    int  lang;
+    bool has_brightness;
+    int  brightness;
+    bool has_auto_ambient;
+    int  auto_ambient;
+    bool has_warn_temp_c;
+    int  warn_temp_c;
+    bool has_interval_idx;
+    int  interval_idx;
+    bool has_cpu_temp_opt;
+    bool cpu_temp_opt;
+    bool has_flip_180;
+    bool flip_180;
+} dp_board_cfg_cmd_t;
+
+bool dp_parse_metrics_json(const char *line, dp_metrics_t *out);
+bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out);
+
+#endif /* DP_PROTOCOL_H */

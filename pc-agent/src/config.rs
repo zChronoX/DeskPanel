@@ -1,0 +1,284 @@
+use serde::{Deserialize, Serialize};
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
+    HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ,
+};
+
+pub const IPC_PORT: u16 = 18765;
+pub const PAWNIO_PORT: u16 = 8767;
+pub const DEFAULT_BOARD_PORT: u16 = 7777;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ShortcutItem {
+    pub id: String,
+    pub title: String,
+    pub sub: String,
+    pub kind: String, // "url", "sys", "app"
+    pub target: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct BoardSettings {
+    pub theme: i32,        // 0 = Chiaro, 1 = Scuro
+    pub accent: i32,       // 0..5 (Ghiaccio, Salvia, Ambra, Lavanda, Grafite, Borgogna)
+    pub lang: i32,         // 0 = IT, 1 = EN
+    pub brightness: i32,   // 20..100
+    pub auto_ambient: i32, // 0 = Mai, 1 = 5m, 2 = 15m, 3 = No PC
+    pub warn_temp_c: i32,  // 75, 80, 85
+    pub interval_idx: i32, // 0 = 0.5s, 1 = 1.0s, 2 = 2.0s
+    pub flip_180: bool,
+}
+
+impl Default for BoardSettings {
+    fn default() -> Self {
+        Self {
+            theme: 0,
+            accent: 0,
+            lang: 0,
+            brightness: 100,
+            auto_ambient: 0,
+            warn_temp_c: 80,
+            interval_idx: 0,
+            flip_180: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AgentConfig {
+    #[serde(default = "default_true")]
+    pub auto_discover: bool,
+    #[serde(default = "default_target")]
+    pub board_target: String,
+    #[serde(default = "default_city")]
+    pub city: String,
+    #[serde(default = "default_interval")]
+    pub interval: f64,
+    #[serde(default)]
+    pub cpu_temp: bool,
+    #[serde(default = "default_shortcuts")]
+    pub shortcuts: Vec<ShortcutItem>,
+    #[serde(default)]
+    pub board: BoardSettings,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_target() -> String {
+    format!("127.0.0.1:{}", DEFAULT_BOARD_PORT)
+}
+fn default_city() -> String {
+    "Catania".to_string()
+}
+fn default_interval() -> f64 {
+    0.5
+}
+
+pub fn default_shortcuts() -> Vec<ShortcutItem> {
+    vec![
+        ShortcutItem { id: "sc_1".into(), title: "Discord".into(),       sub: "CHROME".into(),  kind: "url".into(), target: "https://discord.com/app".into() },
+        ShortcutItem { id: "sc_2".into(), title: "Reddit".into(),        sub: "CHROME".into(),  kind: "url".into(), target: "https://www.reddit.com".into() },
+        ShortcutItem { id: "sc_3".into(), title: "YouTube Music".into(), sub: "CHROME".into(),  kind: "url".into(), target: "https://music.youtube.com".into() },
+        ShortcutItem { id: "sc_4".into(), title: "YouTube".into(),       sub: "CHROME".into(),  kind: "url".into(), target: "https://www.youtube.com".into() },
+        ShortcutItem { id: "sc_5".into(), title: "GitHub".into(),        sub: "CHROME".into(),  kind: "url".into(), target: "https://github.com".into() },
+        ShortcutItem { id: "sc_6".into(), title: "Muto Audio".into(),    sub: "SISTEMA".into(), kind: "sys".into(), target: "mute_master".into() },
+        ShortcutItem { id: "sc_7".into(), title: "Screenshot".into(),    sub: "SISTEMA".into(), kind: "sys".into(), target: "screenclip".into() },
+        ShortcutItem { id: "sc_8".into(), title: "Blocca PC".into(),     sub: "SISTEMA".into(), kind: "sys".into(), target: "lock_pc".into() },
+    ]
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        Self {
+            auto_discover: true,
+            board_target: default_target(),
+            city: default_city(),
+            interval: default_interval(),
+            cpu_temp: false,
+            shortcuts: default_shortcuts(),
+            board: BoardSettings::default(),
+        }
+    }
+}
+
+impl AgentConfig {
+    pub fn normalize(&mut self) {
+        let defs = default_shortcuts();
+        self.shortcuts.truncate(8);
+        for (i, item) in self.shortcuts.iter_mut().enumerate() {
+            item.id = format!("sc_{}", i + 1);
+            item.title = item.title.chars().take(28).collect();
+            item.sub = item.sub.chars().take(18).collect();
+        }
+        while self.shortcuts.len() < 8 {
+            let idx = self.shortcuts.len();
+            let mut d = defs[idx].clone();
+            d.id = format!("sc_{}", idx + 1);
+            self.shortcuts.push(d);
+        }
+        self.interval = self.interval.clamp(0.2, 5.0);
+        if self.city.trim().is_empty() {
+            self.city = "Catania".to_string();
+        }
+        self.board.brightness = self.board.brightness.clamp(20, 100);
+        self.board.accent = self.board.accent.clamp(0, 5);
+        self.board.theme = self.board.theme.clamp(0, 1);
+        self.board.lang = self.board.lang.clamp(0, 1);
+        self.board.auto_ambient = self.board.auto_ambient.clamp(0, 3);
+        if ![75, 80, 85].contains(&self.board.warn_temp_c) {
+            self.board.warn_temp_c = 80;
+        }
+        self.board.interval_idx = self.board.interval_idx.clamp(0, 2);
+    }
+}
+
+pub fn config_file_path() -> PathBuf {
+    if let Ok(appdata) = env::var("APPDATA") {
+        let dir = PathBuf::from(appdata).join("DeskPanelMP157");
+        let _ = fs::create_dir_all(&dir);
+        return dir.join("agent_config.json");
+    }
+    PathBuf::from("agent_config.json")
+}
+
+pub fn load_config() -> AgentConfig {
+    let primary = config_file_path();
+    if let Ok(txt) = fs::read_to_string(&primary) {
+        if let Ok(mut cfg) = serde_json::from_str::<AgentConfig>(&txt) {
+            cfg.normalize();
+            return cfg;
+        }
+    }
+
+    // Migrazione automatica da eventuale agent_config.json nella cartella corrente o superiore
+    let fallbacks = [
+        PathBuf::from("agent_config.json"),
+        env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join("agent_config.json")))
+            .unwrap_or_default(),
+    ];
+    for fb in fallbacks {
+        if fb.exists() {
+            if let Ok(txt) = fs::read_to_string(&fb) {
+                if let Ok(mut cfg) = serde_json::from_str::<AgentConfig>(&txt) {
+                    cfg.normalize();
+                    save_config(&cfg);
+                    return cfg;
+                }
+            }
+        }
+    }
+
+    let mut def = AgentConfig::default();
+    def.normalize();
+    save_config(&def);
+    def
+}
+
+pub fn save_config(cfg: &AgentConfig) {
+    let path = config_file_path();
+    if let Ok(json) = serde_json::to_string_pretty(cfg) {
+        let _ = fs::write(path, json);
+    }
+}
+
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const RUN_VAL_NAME: &str = "DeskPanelMP157";
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+pub fn is_autostart_enabled() -> bool {
+    unsafe {
+        let mut hkey = HKEY::default();
+        let subkey = to_wide(RUN_KEY);
+        if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(subkey.as_ptr()), 0, KEY_READ, &mut hkey).is_err() {
+            return false;
+        }
+        let val_name = to_wide(RUN_VAL_NAME);
+        let mut size: u32 = 0;
+        let exists = RegQueryValueExW(
+            hkey,
+            PCWSTR(val_name.as_ptr()),
+            None,
+            None,
+            None,
+            Some(&mut size),
+        )
+        .is_ok()
+            && size > 2;
+        let _ = RegCloseKey(hkey);
+        exists
+    }
+}
+
+pub fn set_autostart_enabled(enable: bool) -> bool {
+    unsafe {
+        let mut hkey = HKEY::default();
+        let subkey = to_wide(RUN_KEY);
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_SET_VALUE,
+            &mut hkey,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let val_name = to_wide(RUN_VAL_NAME);
+        let ok = if enable {
+            if let Ok(exe) = env::current_exe() {
+                let cmd = format!("\"{}\" --autostart", exe.display());
+                let wide = to_wide(&cmd);
+                let bytes = std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2);
+                RegSetValueExW(hkey, PCWSTR(val_name.as_ptr()), 0, REG_SZ, Some(bytes)).is_ok()
+            } else {
+                false
+            }
+        } else {
+            let _ = RegDeleteValueW(hkey, PCWSTR(PWSTR(val_name.as_ptr() as *mut u16).0));
+            true
+        };
+        let _ = RegCloseKey(hkey);
+        ok
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DiscoveredBoard {
+    pub ip: String,
+    pub port: u16,
+    pub host: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LivePreview {
+    pub cpu_load: f32,
+    pub cpu_temp: Option<f32>,
+    pub ram_used_gb: f32,
+    pub gpu_name: String,
+    pub gpu_load: Option<u32>,
+    pub gpu_temp: Option<u32>,
+    pub ping_ms: Option<i32>,
+    pub weather_summary: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DaemonSnapshot {
+    pub connected: bool,
+    pub active_target: String,
+    pub autostart: bool,
+    pub cfg: AgentConfig,
+    pub discovered: Vec<DiscoveredBoard>,
+    pub preview: LivePreview,
+}

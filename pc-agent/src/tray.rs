@@ -1,0 +1,376 @@
+use crate::config::{is_autostart_enabled, save_config, set_autostart_enabled};
+use crate::daemon::{ipc_request, DaemonShared};
+
+use serde_json::json;
+use std::env;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
+
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
+    DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, PostQuitMessage,
+    RegisterClassW, SetForegroundWindow, SetMenuDefaultItem, SetTimer, TrackPopupMenu,
+    TranslateMessage, CW_USEDEFAULT, HICON, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_COMMAND, WM_DESTROY, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+};
+
+const WM_TRAYICON: u32 = WM_USER + 42;
+
+const IDM_OPEN_SETTINGS: usize = 1001;
+const IDM_DISCOVER_WIFI: usize = 1002;
+const IDM_TOGGLE_PAWNIO: usize = 1003;
+const IDM_TOGGLE_AUTOSTART: usize = 1004;
+const IDM_LAUNCH_SIM: usize = 1005;
+const IDM_EXIT: usize = 1099;
+
+static GLOBAL_SHARED: OnceLock<Arc<DaemonShared>> = OnceLock::new();
+
+fn find_simulator_exe() -> Option<PathBuf> {
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let s1 = dir.join("desk_panel.exe");
+            if s1.exists() {
+                return Some(s1);
+            }
+            if let Some(root) = dir.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
+                let s2 = root.join("firmware").join("build").join("desk_panel.exe");
+                if s2.exists() {
+                    return Some(s2);
+                }
+            }
+        }
+    }
+    let rel = PathBuf::from("firmware/build/desk_panel.exe");
+    if rel.exists() {
+        return Some(rel);
+    }
+    None
+}
+
+unsafe fn build_tray_hicon(connected: bool) -> HICON {
+    const W: usize = 32;
+    const H: usize = 32;
+    let mut xor_bgra = [0u8; W * H * 4];
+    let and_mask = [0u8; (W * H) / 8];
+
+    let (dr, dg, db): (u8, u8, u8) = if connected {
+        (61, 214, 140) // Verde smeraldo
+    } else {
+        (151, 169, 191) // Grigio-azzurro in attesa
+    };
+
+    for y in 0..H {
+        for x in 0..W {
+            let fx = x as f32 + 0.5;
+            let fy = y as f32 + 0.5;
+
+            // Squircle 28x28 centrato
+            let cx = fx.clamp(9.0, 23.0);
+            let cy = fy.clamp(9.0, 23.0);
+            let dist_sq = (fx - cx).powi(2) + (fy - cy).powi(2);
+
+            let mut r = 0u8;
+            let mut g = 0u8;
+            let mut b = 0u8;
+            let mut a = 0u8;
+
+            if dist_sq <= 56.0 && (2..30).contains(&x) && (2..30).contains(&y) {
+                a = 250;
+                r = 14;
+                g = 34;
+                b = 54;
+                if dist_sq >= 38.0 || x <= 3 || x >= 28 || y <= 3 || y >= 28 {
+                    r = 76;
+                    g = 155;
+                    b = 255;
+                }
+            }
+
+            // Arco gauge interno
+            let adx = fx - 16.0;
+            let ady = fy - 16.0;
+            let ar = (adx * adx + ady * ady).sqrt();
+            if (7.2..=9.8).contains(&ar) && !(ady > 3.5 && adx.abs() < 5.5) {
+                r = 76;
+                g = 155;
+                b = 255;
+                a = 255;
+            }
+
+            // Pallino stato in basso a destra
+            let ddx = fx - 24.5;
+            let ddy = fy - 24.5;
+            let drad = (ddx * ddx + ddy * ddy).sqrt();
+            if drad <= 4.6 {
+                r = dr;
+                g = dg;
+                b = db;
+                a = 255;
+            } else if drad <= 5.8 {
+                r = 11;
+                g = 25;
+                b = 44;
+                a = 255;
+            }
+
+            let idx = (y * W + x) * 4;
+            xor_bgra[idx] = b;
+            xor_bgra[idx + 1] = g;
+            xor_bgra[idx + 2] = r;
+            xor_bgra[idx + 3] = a;
+        }
+    }
+
+    CreateIcon(None, W as i32, H as i32, 1, 32, and_mask.as_ptr(), xor_bgra.as_ptr())
+        .unwrap_or_default()
+}
+
+fn fill_tip(dst: &mut [u16; 128], text: &str) {
+    dst.fill(0);
+    for (i, ch) in text.encode_utf16().take(126).enumerate() {
+        dst[i] = ch;
+    }
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe fn show_context_menu(hwnd: HWND, sh: &Arc<DaemonShared>) {
+    let Ok(hmenu) = CreatePopupMenu() else { return };
+
+    let conn = sh.connected.load(Ordering::Relaxed);
+    let tgt = sh.active_target.lock().unwrap().clone();
+    let status_txt = if conn {
+        format!("Stato: Connesso ({})", tgt)
+    } else {
+        format!("Stato: Ricerca Board ({})", tgt)
+    };
+    let status_w = to_wide(&status_txt);
+    let _ = AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, PCWSTR(status_w.as_ptr()));
+    let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+
+    let _ = AppendMenuW(
+        hmenu,
+        MF_STRING,
+        IDM_OPEN_SETTINGS,
+        w!("Impostazioni Desk Panel..."),
+    );
+    let _ = SetMenuDefaultItem(hmenu, IDM_OPEN_SETTINGS as u32, 0);
+
+    let _ = AppendMenuW(
+        hmenu,
+        MF_STRING,
+        IDM_DISCOVER_WIFI,
+        w!("Cerca Board sulla rete Wi-Fi"),
+    );
+
+    if find_simulator_exe().is_some() {
+        let _ = AppendMenuW(
+            hmenu,
+            MF_STRING,
+            IDM_LAUNCH_SIM,
+            w!("Avvia Simulatore 800×480"),
+        );
+    }
+
+    let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+
+    let cpu_t = sh.cfg.lock().unwrap().cpu_temp;
+    let _ = AppendMenuW(
+        hmenu,
+        MF_STRING | if cpu_t { MF_CHECKED } else { MF_UNCHECKED },
+        IDM_TOGGLE_PAWNIO,
+        w!("Temperatura CPU (PawnIO)"),
+    );
+
+    let autostart = is_autostart_enabled();
+    let _ = AppendMenuW(
+        hmenu,
+        MF_STRING | if autostart { MF_CHECKED } else { MF_UNCHECKED },
+        IDM_TOGGLE_AUTOSTART,
+        w!("Avvia automaticamente con Windows"),
+    );
+
+    let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+    let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Esci"));
+
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let _ = SetForegroundWindow(hwnd);
+    let _ = TrackPopupMenu(hmenu, TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, hwnd, None);
+    let _ = DestroyMenu(hmenu);
+}
+
+unsafe extern "system" fn tray_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    static mut CUR_CONN: Option<bool> = None;
+    static mut CUR_ICON: HICON = HICON(std::ptr::null_mut());
+
+    match msg {
+        WM_TRAYICON => {
+            let ev = (lparam.0 & 0xFFFF) as u32;
+            if let Some(sh) = GLOBAL_SHARED.get() {
+                if ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK {
+                    sh.open_settings_window();
+                } else if ev == WM_RBUTTONUP {
+                    show_context_menu(hwnd, sh);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            let id = wparam.0 & 0xFFFF;
+            if let Some(sh) = GLOBAL_SHARED.get() {
+                match id {
+                    IDM_OPEN_SETTINGS => sh.open_settings_window(),
+                    IDM_DISCOVER_WIFI => {
+                        let _ = ipc_request(&json!({"op": "discover_now"}));
+                        sh.force_reconnect.store(true, Ordering::Relaxed);
+                    }
+                    IDM_LAUNCH_SIM => {
+                        if let Some(sim) = find_simulator_exe() {
+                            let _ = Command::new(&sim)
+                                .current_dir(sim.parent().unwrap_or(&sim))
+                                .spawn();
+                        }
+                    }
+                    IDM_TOGGLE_PAWNIO => {
+                        let mut cfg = sh.cfg.lock().unwrap().clone();
+                        cfg.cpu_temp = !cfg.cpu_temp;
+                        save_config(&cfg);
+                        let _ = ipc_request(&json!({
+                            "op": "push_board_cfg",
+                            "board": cfg.board,
+                            "cpu_temp": cfg.cpu_temp
+                        }));
+                    }
+                    IDM_TOGGLE_AUTOSTART => {
+                        let next = !is_autostart_enabled();
+                        set_autostart_enabled(next);
+                    }
+                    IDM_EXIT => {
+                        sh.stop_flag.store(true, Ordering::Relaxed);
+                        PostQuitMessage(0);
+                    }
+                    _ => {}
+                }
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            if let Some(sh) = GLOBAL_SHARED.get() {
+                if sh.stop_flag.load(Ordering::Relaxed) {
+                    PostQuitMessage(0);
+                    return LRESULT(0);
+                }
+                let conn = sh.connected.load(Ordering::Relaxed);
+                if CUR_CONN != Some(conn) {
+                    CUR_CONN = Some(conn);
+                    let new_icon = build_tray_hicon(conn);
+                    let tgt = sh.active_target.lock().unwrap().clone();
+                    let mut nid = NOTIFYICONDATAW {
+                        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                        hWnd: hwnd,
+                        uID: 1,
+                        uFlags: NIF_ICON | NIF_TIP,
+                        hIcon: new_icon,
+                        ..Default::default()
+                    };
+                    let tip = if conn {
+                        format!("Desk Panel MP157 — Connesso ({})", tgt)
+                    } else {
+                        "Desk Panel MP157 — In attesa board".to_string()
+                    };
+                    fill_tip(&mut nid.szTip, &tip);
+                    let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+                    if !CUR_ICON.0.is_null() {
+                        let _ = DestroyIcon(CUR_ICON);
+                    }
+                    CUR_ICON = new_icon;
+                }
+            }
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
+pub fn run_win32_tray_loop(shared: Arc<DaemonShared>) {
+    let _ = GLOBAL_SHARED.set(Arc::clone(&shared));
+
+    unsafe {
+        let hinst = GetModuleHandleW(None).unwrap_or_default();
+        let class_name = w!("DeskPanelMP157TrayClass");
+
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(tray_wnd_proc),
+            hInstance: hinst.into(),
+            lpszClassName: class_name,
+            ..Default::default()
+        };
+        let _ = RegisterClassW(&wc);
+
+        let Ok(hwnd) = CreateWindowExW(
+            Default::default(),
+            class_name,
+            w!("Desk Panel MP157 Background Service"),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            None,
+            None,
+            hinst,
+            None,
+        ) else {
+            return;
+        };
+
+        let init_icon = build_tray_hicon(false);
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+            uCallbackMessage: WM_TRAYICON,
+            hIcon: init_icon,
+            ..Default::default()
+        };
+        fill_tip(&mut nid.szTip, "Desk Panel MP157 — Avvio in corso...");
+        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+        let _ = SetTimer(hwnd, 1, 900, None);
+
+        let mut msg = Default::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+
+        let _ = KillTimer(hwnd, 1);
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        if !init_icon.0.is_null() {
+            let _ = DestroyIcon(init_icon);
+        }
+        shared.stop_flag.store(true, Ordering::Relaxed);
+    }
+}

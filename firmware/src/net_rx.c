@@ -1,0 +1,378 @@
+#ifdef _WIN32
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #include <winsock2.h>
+    #include <ws2tcpip.h>
+    #include <process.h>
+    typedef SOCKET sock_t;
+    #define INVALID_SOCK INVALID_SOCKET
+    #define close_sock(s) closesocket(s)
+#else
+    #include <arpa/inet.h>
+    #include <errno.h>
+    #include <netinet/in.h>
+    #include <pthread.h>
+    #include <sys/select.h>
+    #include <sys/socket.h>
+    #include <unistd.h>
+    typedef int sock_t;
+    #define INVALID_SOCK (-1)
+    #define close_sock(s) close(s)
+#endif
+
+#include "net_rx.h"
+#include "lvgl.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static volatile bool g_running = false;
+static uint16_t g_port = 7777;
+static sock_t g_listen_sock = INVALID_SOCK;
+static sock_t g_udp_sock    = INVALID_SOCK;
+static sock_t g_client_sock = INVALID_SOCK;
+
+static dp_metrics_t       g_latest;
+static bool               g_has_new = false;
+static dp_board_cfg_cmd_t g_cfg_cmd;
+static bool               g_has_cfg_cmd = false;
+static bool               g_client_connected = false;
+static bool               g_just_connected = false;
+
+#ifdef _WIN32
+static CRITICAL_SECTION g_lock;
+static HANDLE g_thread = NULL;
+static void lock_init(void) { InitializeCriticalSection(&g_lock); }
+static void lock_enter(void) { EnterCriticalSection(&g_lock); }
+static void lock_leave(void) { LeaveCriticalSection(&g_lock); }
+#else
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t g_thread;
+static void lock_init(void) {}
+static void lock_enter(void) { pthread_mutex_lock(&g_lock); }
+static void lock_leave(void) { pthread_mutex_unlock(&g_lock); }
+#endif
+
+static void handle_line(const char *line)
+{
+    dp_board_cfg_cmd_t ccmd;
+    if (dp_parse_board_cfg_cmd(line, &ccmd)) {
+        lock_enter();
+        g_cfg_cmd     = ccmd;
+        g_has_cfg_cmd = true;
+        lock_leave();
+        return;
+    }
+
+    dp_metrics_t parsed;
+    if (dp_parse_metrics_json(line, &parsed)) {
+        lock_enter();
+        g_latest = parsed;
+        g_has_new = true;
+        lock_leave();
+    }
+}
+
+static void handle_udp_discovery(void)
+{
+    if (g_udp_sock == INVALID_SOCK) {
+        return;
+    }
+    char ubuf[256];
+    struct sockaddr_in uaddr;
+    socklen_t ulen = (socklen_t)sizeof(uaddr);
+    int n = recvfrom(g_udp_sock, ubuf, (int)sizeof(ubuf) - 1, 0, (struct sockaddr *)&uaddr, &ulen);
+    if (n <= 0) {
+        return;
+    }
+    ubuf[n] = '\0';
+    if (strncmp(ubuf, "DESKPANEL_DISCOVER", 18) == 0) {
+        char hname[64] = "stm32mp157";
+        if (gethostname(hname, sizeof(hname) - 1) != 0) {
+            snprintf(hname, sizeof(hname), "stm32mp157");
+        }
+        hname[sizeof(hname) - 1] = '\0';
+        for (size_t i = 0; hname[i]; i++) {
+            if (hname[i] == '"' || hname[i] == '\\') hname[i] = '_';
+        }
+        char reply[192];
+        int rlen = snprintf(reply, sizeof(reply),
+                            "{\"discover\":\"desk_panel_mp157\",\"host\":\"%s\",\"port\":%u,\"v\":1}\n",
+                            hname, (unsigned)g_port);
+        if (rlen > 0 && (size_t)rlen < sizeof(reply)) {
+            sendto(g_udp_sock, reply, rlen, 0, (struct sockaddr *)&uaddr, ulen);
+        }
+    }
+}
+
+static void rx_loop(void)
+{
+    static char line_buf[65536];
+    size_t line_len = 0;
+
+    while (g_running) {
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(g_listen_sock, &rfds);
+        sock_t max_fd = g_listen_sock;
+
+        if (g_udp_sock != INVALID_SOCK) {
+            FD_SET(g_udp_sock, &rfds);
+            if (g_udp_sock > max_fd) {
+                max_fd = g_udp_sock;
+            }
+        }
+
+        lock_enter();
+        sock_t client = g_client_sock;
+        lock_leave();
+
+        if (client != INVALID_SOCK) {
+            FD_SET(client, &rfds);
+            if (client > max_fd) {
+                max_fd = client;
+            }
+        }
+
+        struct timeval tv;
+        tv.tv_sec = 0;
+        tv.tv_usec = 200 * 1000;
+
+        int ready = select((int)(max_fd + 1), &rfds, NULL, NULL, &tv);
+        if (ready <= 0) {
+            continue;
+        }
+
+        if (g_udp_sock != INVALID_SOCK && FD_ISSET(g_udp_sock, &rfds)) {
+            handle_udp_discovery();
+        }
+
+        if (FD_ISSET(g_listen_sock, &rfds)) {
+            struct sockaddr_in caddr;
+            socklen_t clen = (socklen_t)sizeof(caddr);
+            sock_t incoming = accept(g_listen_sock, (struct sockaddr *)&caddr, &clen);
+            if (incoming != INVALID_SOCK) {
+                lock_enter();
+                if (g_client_sock != INVALID_SOCK) {
+                    close_sock(g_client_sock);
+                }
+                g_client_sock = incoming;
+                g_client_connected = true;
+                g_just_connected = true;
+                client = incoming;
+                lock_leave();
+                line_len = 0;
+                fprintf(stderr, "[net_rx] agent connesso da %s\n", inet_ntoa(caddr.sin_addr));
+            }
+        }
+
+        if (client != INVALID_SOCK && FD_ISSET(client, &rfds)) {
+            char tmp[4096];
+            int n = recv(client, tmp, (int)sizeof(tmp), 0);
+            if (n <= 0) {
+                lock_enter();
+                if (g_client_sock == client) {
+                    close_sock(g_client_sock);
+                    g_client_sock = INVALID_SOCK;
+                    g_client_connected = false;
+                }
+                lock_leave();
+                line_len = 0;
+                fprintf(stderr, "[net_rx] agent disconnesso\n");
+            } else {
+                for (int i = 0; i < n; i++) {
+                    char c = tmp[i];
+                    if (c == '\n') {
+                        line_buf[line_len] = '\0';
+                        if (line_len > 0) {
+                            handle_line(line_buf);
+                        }
+                        line_len = 0;
+                    } else if (c != '\r') {
+                        if (line_len + 1 < sizeof(line_buf)) {
+                            line_buf[line_len++] = c;
+                        } else {
+                            line_len = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    lock_enter();
+    if (g_client_sock != INVALID_SOCK) {
+        close_sock(g_client_sock);
+        g_client_sock = INVALID_SOCK;
+    }
+    lock_leave();
+}
+
+#ifdef _WIN32
+static unsigned int __stdcall rx_thread_entry(void *arg)
+{
+    (void)arg;
+    rx_loop();
+    return 0;
+}
+#else
+static void *rx_thread_entry(void *arg)
+{
+    (void)arg;
+    rx_loop();
+    return NULL;
+}
+#endif
+
+bool dp_net_rx_start(uint16_t port)
+{
+    if (g_running) {
+        return true;
+    }
+
+#ifdef _WIN32
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        return false;
+    }
+#endif
+
+    lock_init();
+    g_port = port;
+
+    g_listen_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (g_listen_sock == INVALID_SOCK) {
+        return false;
+    }
+
+    int opt = 1;
+    setsockopt(g_listen_sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
+
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port = htons(port);
+
+    if (bind(g_listen_sock, (struct sockaddr *)&addr, sizeof(addr)) != 0 ||
+        listen(g_listen_sock, 2) != 0) {
+        fprintf(stderr, "[net_rx] impossibile aprire la porta TCP %u\n", (unsigned)port);
+        close_sock(g_listen_sock);
+        g_listen_sock = INVALID_SOCK;
+        return false;
+    }
+
+    /* Socket UDP sulla stessa porta per Auto-Discovery sulla rete LAN / Wi-Fi */
+    g_udp_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (g_udp_sock != INVALID_SOCK) {
+        setsockopt(g_udp_sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
+        if (bind(g_udp_sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+            close_sock(g_udp_sock);
+            g_udp_sock = INVALID_SOCK;
+        }
+    }
+
+    g_running = true;
+#ifdef _WIN32
+    g_thread = (HANDLE)_beginthreadex(NULL, 0, rx_thread_entry, NULL, 0, NULL);
+    if (!g_thread) {
+        g_running = false;
+        close_sock(g_listen_sock);
+        g_listen_sock = INVALID_SOCK;
+        return false;
+    }
+#else
+    if (pthread_create(&g_thread, NULL, rx_thread_entry, NULL) != 0) {
+        g_running = false;
+        close_sock(g_listen_sock);
+        g_listen_sock = INVALID_SOCK;
+        return false;
+    }
+#endif
+
+    fprintf(stderr, "[net_rx] in ascolto su TCP 0.0.0.0:%u\n", (unsigned)port);
+    return true;
+}
+
+void dp_net_rx_stop(void)
+{
+    if (!g_running) {
+        return;
+    }
+    g_running = false;
+    if (g_listen_sock != INVALID_SOCK) {
+        close_sock(g_listen_sock);
+        g_listen_sock = INVALID_SOCK;
+    }
+    if (g_udp_sock != INVALID_SOCK) {
+        close_sock(g_udp_sock);
+        g_udp_sock = INVALID_SOCK;
+    }
+#ifdef _WIN32
+    if (g_thread) {
+        WaitForSingleObject(g_thread, 1000);
+        CloseHandle(g_thread);
+        g_thread = NULL;
+    }
+    DeleteCriticalSection(&g_lock);
+    WSACleanup();
+#else
+    pthread_join(g_thread, NULL);
+#endif
+}
+
+bool dp_net_rx_poll(dp_metrics_t *out, bool *connected_out, bool *just_connected_out)
+{
+    bool got = false;
+    lock_enter();
+    if (connected_out) {
+        *connected_out = g_client_connected;
+    }
+    if (just_connected_out) {
+        *just_connected_out = g_just_connected;
+        g_just_connected = false;
+    }
+    if (g_has_new && out) {
+        *out = g_latest;
+        out->rx_tick_ms = lv_tick_get();
+        g_has_new = false;
+        got = true;
+    }
+    lock_leave();
+    return got;
+}
+
+bool dp_net_rx_poll_cfg_cmd(dp_board_cfg_cmd_t *out)
+{
+    bool got = false;
+    lock_enter();
+    if (g_has_cfg_cmd && out) {
+        *out = g_cfg_cmd;
+        g_has_cfg_cmd = false;
+        got = true;
+    }
+    lock_leave();
+    return got;
+}
+
+bool dp_net_send_cmd(const char *json_cmd)
+{
+    if (!json_cmd) {
+        return false;
+    }
+    char buf[512];
+    int n = snprintf(buf, sizeof(buf), "%s\n", json_cmd);
+    if (n <= 0 || (size_t)n >= sizeof(buf)) {
+        return false;
+    }
+
+    bool ok = false;
+    lock_enter();
+    if (g_client_sock != INVALID_SOCK && g_client_connected) {
+        int sent = send(g_client_sock, buf, n, 0);
+        ok = (sent == n);
+    }
+    lock_leave();
+    return ok;
+}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Desk Panel MP157 Liquid Glass Dashboard
+After=network.target systemd-user-sessions.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/root/desk_panel
+ExecStartPre=-/bin/systemctl stop weston-graphical-session.service weston.service
+ExecStartPre=-/usr/bin/killall weston
+ExecStart=/home/root/desk_panel/desk_panel
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
