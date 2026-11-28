@@ -25,6 +25,13 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .map(PathBuf::from);
 
+    let dump_dark = args.iter().any(|a| a == "--dark");
+    let dump_page = args
+        .iter()
+        .position(|a| a == "--page")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse::<usize>().ok());
+
     let is_settings = args.iter().any(|a| a == "--settings") || dump_ui_path.is_some();
     let is_autostart = args.iter().any(|a| a == "--autostart" || a == "--tray" || a == "--silent");
     let is_once = args.iter().any(|a| a == "--once");
@@ -49,23 +56,25 @@ fn main() {
         return;
     }
 
+    let up_to_date_running = daemon::stop_legacy_daemon_if_needed();
+
     if is_settings {
-        if !daemon::is_daemon_running() {
+        if !up_to_date_running {
             if let Ok(exe) = env::current_exe() {
                 let _ = std::process::Command::new(exe).arg("--autostart").spawn();
                 for _ in 0..15 {
-                    thread::sleep(Duration::from_millis(120));
+                    thread::sleep(Duration::from_millis(100));
                     if daemon::is_daemon_running() {
                         break;
                     }
                 }
             }
         }
-        ui::run_settings_window(dump_ui_path);
+        ui::run_settings_window(dump_ui_path, dump_dark, dump_page);
         return;
     }
 
-    if daemon::is_daemon_running() {
+    if up_to_date_running {
         if !is_autostart {
             let _ = daemon::ipc_request(&json!({"op": "open_settings"}));
         }

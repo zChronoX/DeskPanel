@@ -4,11 +4,6 @@ pub mod theme;
 use crate::config::{AgentConfig, DaemonSnapshot, DiscoveredBoard};
 use crate::daemon::ipc_request;
 use crate::weather::CitySearchResult;
-use theme::{
-    apply_base_visuals, font_med, font_semi, glass_button, glass_card, glass_slider_i32,
-    glass_switch, install_inter_fonts, paint_liquid_backdrop, section_eyebrow, segmented_pills,
-    thin_divider, GlassTheme,
-};
 
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, RichText, Rounding, Sense, Stroke, Vec2};
 use serde_json::json;
@@ -16,115 +11,131 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-#[derive(PartialEq, Eq, Clone, Copy)]
-enum NavPage {
-    Overview = 0,
-    Display = 1,
-    Weather = 2,
-    Shortcuts = 3,
-    System = 4,
+use theme::{
+    apply_base_visuals, draw_specular_rim, font_med, font_semi, glass_button, glass_card,
+    glass_slider_i32, glass_switch, install_inter_fonts, paint_liquid_backdrop, section_eyebrow,
+    segmented_pills, setting_row, thin_divider, GlassTheme,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NavSection {
+    Network = 0,
+    Style = 1,
+    Display = 2,
+    Weather = 3,
+    Actions = 4,
+    System = 5,
+}
+
+impl NavSection {
+    fn from_index(idx: usize) -> Self {
+        match idx {
+            1 => Self::Style,
+            2 => Self::Display,
+            3 => Self::Weather,
+            4 => Self::Actions,
+            5 => Self::System,
+            _ => Self::Network,
+        }
+    }
 }
 
 const ACCENT_PALETTES: [(&str, Color32); 6] = [
     ("Ghiaccio", Color32::from_rgb(0x0A, 0x6C, 0xF0)),
-    ("Salvia", Color32::from_rgb(0x0E, 0x8A, 0x65)),
-    ("Ambra", Color32::from_rgb(0xD9, 0x77, 0x14)),
+    ("Salvia", Color32::from_rgb(0x13, 0x8A, 0x63)),
+    ("Ambra", Color32::from_rgb(0xD4, 0x6B, 0x08)),
     ("Lavanda", Color32::from_rgb(0x63, 0x4E, 0xE8)),
-    ("Grafite", Color32::from_rgb(0x47, 0x58, 0x6E)),
-    ("Borgogna", Color32::from_rgb(0xA6, 0x24, 0x52)),
+    ("Grafite", Color32::from_rgb(0x47, 0x55, 0x69)),
+    ("Borgogna", Color32::from_rgb(0x9E, 0x1F, 0x47)),
 ];
 
-const SYS_ACTIONS: [(&str, &str); 6] = [
+const SYS_ACTIONS: [(&str, &str); 5] = [
     ("mute_master", "Muto / Attivo Audio Master"),
-    ("play_pause", "Play / Pausa Sessione Media"),
+    ("play_pause", "Play / Pausa Multimedia"),
+    ("next_track", "Traccia Successiva"),
     ("screenclip", "Cattura Schermo (Win+Shift+S)"),
-    ("sound_win", "Mixer Volume App Windows"),
     ("lock_pc", "Blocca Sessione Windows"),
-    ("taskmgr", "Apri Gestione Attività"),
 ];
 
-struct DesktopPanelApp {
-    page: NavPage,
+pub struct DesktopPanelApp {
+    section: NavSection,
     dark_ui: bool,
     snap: DaemonSnapshot,
     edit_cfg: AgentConfig,
     edit_autostart: bool,
-    initialized: bool,
-
-    cpu_hist: VecDeque<f32>,
-    gpu_hist: VecDeque<f32>,
-
+    selected_sc: usize,
     city_query: String,
     city_results: Vec<CitySearchResult>,
+    cpu_hist: VecDeque<f32>,
+    gpu_hist: VecDeque<f32>,
     toast: Option<(String, Instant)>,
     last_poll: Instant,
-
     dump_path: Option<PathBuf>,
     dump_frames: u32,
     dump_requested: bool,
 }
 
 impl DesktopPanelApp {
-    fn new(dump_path: Option<PathBuf>) -> Self {
-        let mut cpu_hist = VecDeque::with_capacity(24);
-        let mut gpu_hist = VecDeque::with_capacity(24);
+    pub fn new(dump_path: Option<PathBuf>, start_dark: bool, start_page: Option<usize>) -> Self {
+        let mut cpu_hist = VecDeque::with_capacity(28);
+        let mut gpu_hist = VecDeque::with_capacity(28);
         for i in 0..20 {
-            cpu_hist.push_back(16.0 + 9.0 * ((i as f32 * 0.45).sin()));
-            gpu_hist.push_back(12.0 + 7.0 * ((i as f32 * 0.35).cos()));
+            let s = (i as f32 * 0.45).sin();
+            cpu_hist.push_back(18.0 + s * 6.0);
+            gpu_hist.push_back(12.0 + (i as f32 * 0.35).cos() * 5.0);
         }
 
-        let mut s = Self {
-            page: NavPage::Overview,
-            dark_ui: false,
+        let mut app = Self {
+            section: start_page.map(NavSection::from_index).unwrap_or(NavSection::Network),
+            dark_ui: start_dark,
             snap: DaemonSnapshot::default(),
             edit_cfg: AgentConfig::default(),
             edit_autostart: false,
-            initialized: false,
-            cpu_hist,
-            gpu_hist,
+            selected_sc: 0,
             city_query: String::new(),
             city_results: Vec::new(),
+            cpu_hist,
+            gpu_hist,
             toast: None,
-            last_poll: Instant::now() - Duration::from_secs(10),
+            last_poll: Instant::now() - Duration::from_secs(5),
             dump_path,
             dump_frames: 0,
             dump_requested: false,
         };
-        s.poll_daemon(true);
-        s
-    }
-
-    fn poll_daemon(&mut self, force_init: bool) {
-        if let Some(resp) = ipc_request(&json!({"op": "get_snapshot"})) {
-            if let Some(s_val) = resp.get("snapshot") {
-                if let Ok(s) = serde_json::from_value::<DaemonSnapshot>(s_val.clone()) {
-                    if !self.initialized || force_init {
-                        self.edit_cfg = s.cfg.clone();
-                        self.edit_autostart = s.autostart;
-                        self.city_query = s.cfg.city.clone();
-                        self.initialized = true;
-                    } else {
-                        self.edit_cfg.board = s.cfg.board.clone();
-                        self.edit_cfg.cpu_temp = s.cfg.cpu_temp;
-                    }
-                    if self.cpu_hist.len() >= 24 {
-                        self.cpu_hist.pop_front();
-                    }
-                    self.cpu_hist.push_back(s.preview.cpu_load);
-
-                    if self.gpu_hist.len() >= 24 {
-                        self.gpu_hist.pop_front();
-                    }
-                    self.gpu_hist.push_back(s.preview.gpu_load.unwrap_or(0) as f32);
-
-                    self.snap = s;
-                }
-            }
-        }
+        app.poll_daemon(true);
+        app
     }
 
     fn notify(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    fn poll_daemon(&mut self, overwrite_form: bool) {
+        if let Some(resp) = ipc_request(&json!({"op": "get_snapshot"})) {
+            if let Some(sv) = resp.get("snapshot") {
+                if let Ok(snap) = serde_json::from_value::<DaemonSnapshot>(sv.clone()) {
+                    if self.cpu_hist.len() >= 28 {
+                        self.cpu_hist.pop_front();
+                    }
+                    self.cpu_hist.push_back(snap.preview.cpu_load);
+
+                    if self.gpu_hist.len() >= 28 {
+                        self.gpu_hist.pop_front();
+                    }
+                    self.gpu_hist.push_back(snap.preview.gpu_load.unwrap_or(0) as f32);
+
+                    if overwrite_form {
+                        self.edit_cfg = snap.cfg.clone();
+                        self.edit_autostart = snap.autostart;
+                        self.city_query = snap.cfg.city.clone();
+                    } else {
+                        self.edit_cfg.board = snap.cfg.board.clone();
+                        self.edit_cfg.cpu_temp = snap.cfg.cpu_temp;
+                    }
+                    self.snap = snap;
+                }
+            }
+        }
     }
 
     fn sync_board(&mut self) {
@@ -133,7 +144,7 @@ impl DesktopPanelApp {
             "board": self.edit_cfg.board,
             "cpu_temp": self.edit_cfg.cpu_temp,
         }));
-        self.notify("Sincronizzato con il display MP157");
+        self.notify("Sincronizzato con la Board");
     }
 
     fn sync_pc(&mut self) {
@@ -142,167 +153,165 @@ impl DesktopPanelApp {
             "cfg": self.edit_cfg,
             "autostart": self.edit_autostart,
         }));
-        self.notify("Configurazione salvata");
+        self.notify("Impostazioni salvate");
         self.poll_daemon(false);
     }
 
-    fn render_sidebar(&mut self, ctx: &egui::Context, t: &GlassTheme) {
-        egui::SidePanel::left("liquid_sidebar")
+    /// Barra laterale flottante a icone in vetro liquido (ispirata al dock verticale Liquid Glass)
+    fn render_icon_rail(&mut self, ctx: &egui::Context, t: &GlassTheme) {
+        egui::SidePanel::left("liquid_icon_rail")
             .resizable(false)
-            .exact_width(234.0)
-            .frame(
-                egui::Frame::none()
-                    .fill(t.sidebar_fill)
-                    .stroke(Stroke::new(1.0_f32, t.card_border))
-                    .inner_margin(egui::Margin::symmetric(16.0, 22.0)),
-            )
+            .show_separator_line(false)
+            .exact_width(106.0)
+            .frame(egui::Frame::none().inner_margin(egui::Margin {
+                left: 16.0,
+                right: 4.0,
+                top: 16.0,
+                bottom: 16.0,
+            }))
             .show(ctx, |ui| {
-                // Brand Header
-                ui.horizontal(|ui| {
-                    let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
-                    icons::draw_brand_mark(
-                        ui.painter(),
-                        logo_rect,
-                        t.accent,
-                        Color32::from_rgb(0x38, 0x98, 0xFF),
-                    );
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.label(RichText::new("Desk Panel").font(font_semi(16.5)).color(t.ink));
-                        ui.label(
-                            RichText::new("STM32MP157F-DK2")
-                                .font(font_med(11.0))
-                                .color(t.muted),
-                        );
-                    });
-                });
+                let rail_h = ui.available_height();
+                let rail_w = ui.available_width();
+                let (rail_rect, _) = ui.allocate_exact_size(Vec2::new(rail_w, rail_h), Sense::hover());
 
-                ui.add_space(26.0);
-                section_eyebrow(ui, t, "Impostazioni");
-                ui.add_space(8.0);
+                // 1. Ombra morbida + corpo capsula flottante (r = 26) + riflesso speculare superiore
+                let shadow_shape = t.ambient_shadow.as_shape(rail_rect, Rounding::same(26.0));
+                ui.painter().add(shadow_shape);
+                ui.painter().rect(
+                    rail_rect,
+                    Rounding::same(26.0),
+                    t.rail_fill,
+                    Stroke::new(1.0_f32, t.edge_border),
+                );
+                draw_specular_rim(ui.painter(), rail_rect, 26.0, t);
 
-                let nav_items: [(NavPage, &str, Option<&str>); 5] = [
-                    (NavPage::Overview, "Panoramica & Rete", None),
-                    (NavPage::Display, "Display & Aspetto", None),
-                    (NavPage::Weather, "Città & Meteo", None),
-                    (NavPage::Shortcuts, "Shortcuts Rapidi", Some("8")),
-                    (NavPage::System, "Sistema & Sensori", None),
+                // 2. Marchio superiore dentro squircle concentrico
+                let brand_sq = Rect::from_center_size(
+                    Pos2::new(rail_rect.center().x, rail_rect.top() + 34.0),
+                    Vec2::splat(40.0),
+                );
+                ui.painter().rect(
+                    brand_sq,
+                    Rounding::same(13.0),
+                    t.rail_active,
+                    Stroke::new(1.0_f32, t.edge_border),
+                );
+                icons::draw_brand_mark(
+                    ui.painter(),
+                    brand_sq,
+                    t.accent,
+                    Color32::from_rgb(0x38, 0x98, 0xFF),
+                );
+
+                // 3. 6 Pulsanti a Icona Vettoriale + micro-etichetta minimale
+                let items: [(NavSection, &str); 6] = [
+                    (NavSection::Network, "Rete"),
+                    (NavSection::Style, "Stile"),
+                    (NavSection::Display, "Display"),
+                    (NavSection::Weather, "Meteo"),
+                    (NavSection::Actions, "Azioni"),
+                    (NavSection::System, "Sistema"),
                 ];
 
-                ui.spacing_mut().item_spacing.y = 4.0;
-                for (nav, label, badge) in nav_items {
-                    let active = self.page == nav;
-                    let (rect, resp) =
-                        ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::click());
+                let mut y = rail_rect.top() + 76.0;
+                for (sec, label) in items {
+                    let active = self.section == sec;
+                    let item_rect = Rect::from_center_size(
+                        Pos2::new(rail_rect.center().x, y + 29.0),
+                        Vec2::new(66.0, 56.0),
+                    );
+                    let resp = ui.interact(item_rect, ui.make_persistent_id(("rail_nav", label)), Sense::click());
                     if resp.clicked() {
-                        self.page = nav;
+                        self.section = sec;
                     }
 
                     let p = ui.painter();
                     if active {
-                        let sh_rect = rect.translate(Vec2::new(0.0, 3.0));
                         p.rect_filled(
-                            sh_rect,
-                            Rounding::same(11.0),
-                            Color32::from_rgba_unmultiplied(18, 52, 96, if t.dark { 70 } else { 18 }),
+                            item_rect.translate(Vec2::new(0.0, 2.5)),
+                            Rounding::same(16.0),
+                            Color32::from_rgba_unmultiplied(14, 44, 88, if t.dark { 75 } else { 18 }),
                         );
                         p.rect(
-                            rect,
-                            Rounding::same(11.0),
-                            t.sidebar_active,
-                            Stroke::new(1.0_f32, t.card_border),
+                            item_rect,
+                            Rounding::same(16.0),
+                            t.rail_active,
+                            Stroke::new(1.0_f32, t.edge_border),
                         );
                     } else if resp.hovered() {
                         p.rect_filled(
-                            rect,
-                            Rounding::same(11.0),
+                            item_rect,
+                            Rounding::same(16.0),
                             Color32::from_rgba_unmultiplied(255, 255, 255, if t.dark { 18 } else { 115 }),
                         );
                     }
 
                     let ic_col = if active { t.accent } else { t.sub };
                     let ic_rect = Rect::from_center_size(
-                        Pos2::new(rect.left() + 21.0, rect.center().y),
-                        Vec2::splat(18.0),
+                        Pos2::new(item_rect.center().x, item_rect.top() + 19.0),
+                        Vec2::splat(21.0),
                     );
-                    match nav {
-                        NavPage::Overview => icons::icon_grid(p, ic_rect, ic_col),
-                        NavPage::Display => icons::icon_sliders(p, ic_rect, ic_col),
-                        NavPage::Weather => icons::icon_weather(p, ic_rect, ic_col),
-                        NavPage::Shortcuts => icons::icon_bolt(p, ic_rect, ic_col),
-                        NavPage::System => icons::icon_chip(p, ic_rect, ic_col),
+                    match sec {
+                        NavSection::Network => icons::icon_grid(p, ic_rect, ic_col),
+                        NavSection::Style => icons::icon_palette(p, ic_rect, ic_col),
+                        NavSection::Display => icons::icon_display(p, ic_rect, ic_col),
+                        NavSection::Weather => icons::icon_weather(p, ic_rect, ic_col),
+                        NavSection::Actions => icons::icon_bolt(p, ic_rect, ic_col),
+                        NavSection::System => icons::icon_chip(p, ic_rect, ic_col),
                     }
 
-                    let txt_font = if active { font_semi(13.2) } else { font_med(13.2) };
-                    let txt_col = if active { t.ink } else { t.sub };
-                    let galley = p.layout_no_wrap(label.to_owned(), txt_font, txt_col);
+                    let lbl_font = if active { font_semi(10.5) } else { font_med(10.5) };
+                    let lbl_col = if active { t.ink } else { t.muted };
+                    let galley = p.layout_no_wrap(label.to_owned(), lbl_font, lbl_col);
                     p.galley(
-                        Pos2::new(rect.left() + 40.0, rect.center().y - galley.size().y * 0.5),
+                        Pos2::new(
+                            item_rect.center().x - galley.size().x * 0.5,
+                            item_rect.bottom() - 16.5,
+                        ),
                         galley,
-                        txt_col,
+                        lbl_col,
                     );
 
-                    if let Some(b_txt) = badge {
-                        let b_rect = Rect::from_center_size(
-                            Pos2::new(rect.right() - 20.0, rect.center().y),
-                            Vec2::new(22.0, 18.0),
-                        );
-                        p.rect_filled(b_rect, Rounding::same(9.0), t.accent_soft);
-                        let bg = p.layout_no_wrap(b_txt.to_owned(), font_semi(10.5), t.accent);
-                        p.galley(
-                            Pos2::new(
-                                b_rect.center().x - bg.size().x * 0.5,
-                                b_rect.center().y - bg.size().y * 0.5,
-                            ),
-                            bg,
-                            t.accent,
-                        );
-                    }
+                    y += 62.0;
                 }
 
-                // Footer compatto ancorato in fondo alla sidebar
-                let footer_h = 58.0;
-                let spacer = (ui.available_height() - footer_h).max(14.0);
-                ui.add_space(spacer);
+                // 4. Indicatore luminoso di connessione in fondo alla barra flottante
+                let foot_center = Pos2::new(rail_rect.center().x, rail_rect.bottom() - 28.0);
+                let foot_rect = Rect::from_center_size(foot_center, Vec2::new(56.0, 34.0));
+                let f_resp = ui.interact(foot_rect, ui.make_persistent_id("rail_conn_badge"), Sense::hover());
 
-                let (f_rect, _) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), footer_h), Sense::hover());
-                let p = ui.painter();
-                p.rect(
-                    f_rect,
-                    Rounding::same(13.0),
-                    t.card_fill,
-                    Stroke::new(1.0_f32, t.card_border),
-                );
-                let (dot_c, st_title) = if self.snap.connected {
-                    (t.ok, "Board Connessa")
+                let (dot_col, tip_txt) = if self.snap.connected {
+                    (t.ok, format!("Board connessa · {}", self.snap.active_target))
                 } else {
-                    (t.warm, "In attesa della Board")
+                    (t.warm, format!("In attesa della board · {}", self.snap.active_target))
                 };
-                let dot_pos = Pos2::new(f_rect.left() + 18.0, f_rect.top() + 20.0);
-                p.circle_filled(dot_pos, 4.2, dot_c);
-                let g_title = p.layout_no_wrap(st_title.to_owned(), font_semi(12.5), t.ink);
-                p.galley(
-                    Pos2::new(f_rect.left() + 29.0, dot_pos.y - g_title.size().y * 0.5),
-                    g_title,
+                ui.painter()
+                    .rect_filled(foot_rect, Rounding::same(13.0), t.surface_tint);
+                let [r, g, b, _] = dot_col.to_srgba_unmultiplied();
+                ui.painter().circle_filled(
+                    Pos2::new(foot_center.x - 12.0, foot_center.y),
+                    7.5,
+                    Color32::from_rgba_unmultiplied(r, g, b, 38),
+                );
+                ui.painter()
+                    .circle_filled(Pos2::new(foot_center.x - 12.0, foot_center.y), 4.2, dot_col);
+                let st_lbl = if self.snap.connected { "ON" } else { "..." };
+                let g_st = ui.painter().layout_no_wrap(st_lbl.to_owned(), font_semi(10.5), t.ink);
+                ui.painter().galley(
+                    Pos2::new(foot_center.x - 1.0, foot_center.y - g_st.size().y * 0.5),
+                    g_st,
                     t.ink,
                 );
-                let g_sub = p.layout_no_wrap(
-                    self.snap.active_target.clone(),
-                    egui::FontId::proportional(11.5),
-                    t.sub,
-                );
-                p.galley(Pos2::new(f_rect.left() + 15.0, f_rect.top() + 33.0), g_sub, t.sub);
+                f_resp.on_hover_text(tip_txt);
             });
     }
 
     fn page_header(&mut self, ui: &mut egui::Ui, t: &GlassTheme, title: &str, subtitle: &str) {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new(title).font(font_semi(21.0)).color(t.ink));
-                ui.label(RichText::new(subtitle).size(12.8).color(t.sub));
+                ui.spacing_mut().item_spacing.y = 3.0;
+                ui.label(RichText::new(title).font(font_semi(22.0)).color(t.ink));
+                ui.label(RichText::new(subtitle).size(13.0).color(t.sub));
             });
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -311,15 +320,15 @@ impl DesktopPanelApp {
                     self.dark_ui = ui_mode == 1;
                 }
                 if let Some((ref msg, ts)) = self.toast {
-                    if ts.elapsed() < Duration::from_millis(2600) {
+                    if ts.elapsed() < Duration::from_millis(2400) {
                         ui.add_space(10.0);
                         let g = ui.painter().layout_no_wrap(msg.clone(), font_med(12.0), t.ok);
                         let (tr, _) =
-                            ui.allocate_exact_size(Vec2::new(g.size().x + 22.0, 29.0), Sense::hover());
+                            ui.allocate_exact_size(Vec2::new(g.size().x + 24.0, 30.0), Sense::hover());
                         ui.painter().rect_filled(
                             tr,
-                            Rounding::same(10.0),
-                            Color32::from_rgba_unmultiplied(18, 148, 88, 26),
+                            Rounding::same(11.0),
+                            Color32::from_rgba_unmultiplied(16, 146, 86, 28),
                         );
                         ui.painter().galley(
                             Pos2::new(
@@ -333,122 +342,119 @@ impl DesktopPanelApp {
                 }
             });
         });
-        ui.add_space(16.0);
+        ui.add_space(20.0);
     }
 
-    fn view_overview(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
+    // ==================== SEZIONE 0: RETE & PANORAMICA ====================
+    fn view_network(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
         self.page_header(
             ui,
             t,
-            "Panoramica & Rete",
-            "Telemetria in tempo reale e collegamento automatico Powerline Ethernet / Wi-Fi",
+            "Stato & Rete",
+            "Telemetria in tempo reale e collegamento automatico Powerline / Wi-Fi",
         );
 
-        // 3 Mini-Card KPI in alto (griglia a 3 colonne esatte in stile Liquid Glass)
         let pv = self.snap.preview.clone();
         ui.columns(3, |cols| {
-            // KPI 1: CPU
             glass_card(&mut cols[0], t, |ui| {
                 section_eyebrow(ui, t, "Processore");
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.spacing_mut().item_spacing.y = 4.0;
                         ui.label(
                             RichText::new(format!("{:.0}%", pv.cpu_load))
-                                .font(font_semi(24.0))
+                                .font(font_semi(25.0))
                                 .color(t.ink),
                         );
                         let ct = pv
                             .cpu_temp
                             .map(|c| format!("{:.0}°C · PawnIO", c))
                             .unwrap_or_else(|| format!("RAM {:.1} GB", pv.ram_used_gb));
-                        ui.label(RichText::new(ct).size(12.0).color(t.sub));
+                        ui.label(RichText::new(ct).size(12.2).color(t.sub));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (sr, _) = ui.allocate_exact_size(Vec2::new(68.0, 28.0), Sense::hover());
+                        let (sr, _) = ui.allocate_exact_size(Vec2::new(72.0, 32.0), Sense::hover());
                         let vals: Vec<f32> = self.cpu_hist.iter().copied().collect();
                         icons::draw_sparkline(ui.painter(), sr, &vals, t.accent);
                     });
                 });
             });
 
-            // KPI 2: GPU
             glass_card(&mut cols[1], t, |ui| {
                 section_eyebrow(ui, t, "Scheda Video");
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        let gl = pv.gpu_load.map(|v| format!("{}%", v)).unwrap_or_else(|| "—".into());
-                        ui.label(RichText::new(gl).font(font_semi(24.0)).color(t.ink));
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        let gl = pv.gpu_load.unwrap_or(0);
+                        ui.label(
+                            RichText::new(format!("{}%", gl))
+                                .font(font_semi(25.0))
+                                .color(t.ink),
+                        );
                         let gt = pv
                             .gpu_temp
                             .map(|c| format!("{}°C · Attiva", c))
-                            .unwrap_or_else(|| "NVML".into());
-                        ui.label(RichText::new(gt).size(12.0).color(t.ok));
+                            .unwrap_or_else(|| "NVIDIA NVML".into());
+                        ui.label(RichText::new(gt).size(12.2).color(t.ok));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (sr, _) = ui.allocate_exact_size(Vec2::new(68.0, 28.0), Sense::hover());
+                        let (sr, _) = ui.allocate_exact_size(Vec2::new(72.0, 32.0), Sense::hover());
                         let vals: Vec<f32> = self.gpu_hist.iter().copied().collect();
                         icons::draw_sparkline(ui.painter(), sr, &vals, t.ok);
                     });
                 });
             });
 
-            // KPI 3: Rete & Meteo
             glass_card(&mut cols[2], t, |ui| {
                 section_eyebrow(ui, t, "Rete & Meteo");
-                ui.add_space(8.0);
+                ui.add_space(10.0);
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.spacing_mut().item_spacing.y = 4.0;
                     let ping_txt = pv
                         .ping_ms
                         .map(|ms| format!("{} ms", ms))
                         .unwrap_or_else(|| "— ms".into());
-                    ui.label(RichText::new(ping_txt).font(font_semi(24.0)).color(t.ink));
+                    ui.label(RichText::new(ping_txt).font(font_semi(25.0)).color(t.ink));
                     let wx_txt = if pv.weather_summary.is_empty() {
                         self.edit_cfg.city.clone()
                     } else {
                         pv.weather_summary.clone()
                     };
-                    ui.label(RichText::new(wx_txt).size(12.0).color(t.sub));
+                    ui.label(RichText::new(wx_txt).size(12.2).color(t.sub));
                 });
             });
         });
 
-        ui.add_space(16.0);
+        ui.add_space(18.0);
 
-        // Card Collegamento Board Wi-Fi / LAN
         glass_card(ui, t, |ui| {
-            ui.set_width(ui.available_width());
-            section_eyebrow(ui, t, "Connessione alla STM32MP157F-DK2");
-            ui.add_space(10.0);
+            section_eyebrow(ui, t, "Collegamento STM32MP157F-DK2");
+            ui.add_space(12.0);
 
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Auto-Discovery sulla rete locale (UDP :7777)")
-                            .font(font_med(14.0))
-                            .color(t.ink),
-                    );
-                    ui.label(
-                        RichText::new("Trova in automatico l'IP della board in Wi-Fi attraverso il Powerline")
-                            .size(12.0)
-                            .color(t.sub),
-                    );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if glass_switch(ui, t, &mut self.edit_cfg.auto_discover) {
-                        self.sync_pc();
+            let mut auto_disc = self.edit_cfg.auto_discover;
+            let mut toggled = false;
+            setting_row(
+                ui,
+                t,
+                "Ricerca automatica sulla rete locale",
+                "Rileva l'IP della board in Wi-Fi 2.4 GHz tramite broadcast UDP sulla porta 7777",
+                |ui| {
+                    if glass_switch(ui, t, &mut auto_disc) {
+                        toggled = true;
                     }
-                });
-            });
+                },
+            );
+            if toggled {
+                self.edit_cfg.auto_discover = auto_disc;
+                self.sync_pc();
+            }
 
             thin_divider(ui, t);
 
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Indirizzo Board:").font(font_med(13.2)).color(t.ink));
+                ui.label(RichText::new("Destinazione:").font(font_med(13.5)).color(t.ink));
                 ui.add_space(8.0);
                 ui.add_enabled(
                     !self.edit_cfg.auto_discover,
@@ -456,12 +462,12 @@ impl DesktopPanelApp {
                         .desired_width(180.0)
                         .margin(egui::Margin::symmetric(10.0, 6.0)),
                 );
-                if !self.edit_cfg.auto_discover && glass_button(ui, t, "Applica IP", false).clicked() {
+                if !self.edit_cfg.auto_discover && glass_button(ui, t, "Connetti", false).clicked() {
                     self.sync_pc();
                 }
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if glass_button(ui, t, "Scansiona rete Wi-Fi", true).clicked() {
+                    if glass_button(ui, t, "Scansiona Rete", true).clicked() {
                         if let Some(resp) = ipc_request(&json!({"op": "discover_now"})) {
                             if let Some(arr) = resp.get("boards") {
                                 if let Ok(found) =
@@ -470,9 +476,9 @@ impl DesktopPanelApp {
                                     let n = found.len();
                                     self.snap.discovered = found;
                                     self.notify(if n > 0 {
-                                        format!("Rilevati {} dispositivi Desk Panel", n)
+                                        format!("Rilevati {} dispositivi sulla rete", n)
                                     } else {
-                                        "Nessun dispositivo rilevato al momento".into()
+                                        "Nessuna board rilevata al momento".into()
                                     });
                                 }
                             }
@@ -482,13 +488,13 @@ impl DesktopPanelApp {
             });
 
             if !self.snap.discovered.is_empty() {
-                ui.add_space(12.0);
+                ui.add_space(14.0);
                 for b in self.snap.discovered.clone() {
                     egui::Frame::none()
-                        .fill(t.input_fill)
+                        .fill(t.surface_tint)
                         .stroke(Stroke::new(1.0_f32, t.divider))
-                        .rounding(Rounding::same(11.0))
-                        .inner_margin(egui::Margin::symmetric(14.0, 9.0))
+                        .rounding(Rounding::same(12.0))
+                        .inner_margin(egui::Margin::symmetric(14.0, 10.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 let (ir, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
@@ -496,17 +502,20 @@ impl DesktopPanelApp {
                                 let kind = if b.ip == "127.0.0.1" {
                                     "Simulatore locale"
                                 } else {
-                                    "Rete LAN / Wi-Fi"
+                                    "Wi-Fi / LAN"
                                 };
                                 ui.label(
                                     RichText::new(format!("{}  ·  {}:{}", b.host, b.ip, b.port))
-                                        .font(font_semi(13.0))
+                                        .font(font_semi(13.2))
                                         .color(t.ink),
                                 );
                                 ui.label(RichText::new(kind).size(12.0).color(t.muted));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if glass_button(ui, t, "Usa questo", false).clicked() {
-                                        self.edit_cfg.board_target = format!("{}:{}", b.ip, b.port);
+                                    let active_addr = format!("{}:{}", b.ip, b.port);
+                                    let is_cur = self.snap.active_target == active_addr && self.snap.connected;
+                                    let lbl = if is_cur { "Connesso" } else { "Seleziona" };
+                                    if glass_button(ui, t, lbl, false).clicked() {
+                                        self.edit_cfg.board_target = active_addr;
                                         self.sync_pc();
                                     }
                                 });
@@ -515,221 +524,97 @@ impl DesktopPanelApp {
                     ui.add_space(6.0);
                 }
             }
-
-            thin_divider(ui, t);
-
-            // Codice di pairing LAN opzionale (per reti condivise)
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Codice di Sicurezza LAN (Opzionale)")
-                            .font(font_med(13.5))
-                            .color(t.ink),
-                    );
-                    ui.label(
-                        RichText::new("Protegge shortcuts e audio su Wi-Fi condivise · vuoto = accesso libero")
-                            .size(11.8)
-                            .color(t.sub),
-                    );
-                });
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if glass_button(ui, t, "Applica", false).clicked() {
-                        self.sync_pc();
-                    }
-                    if glass_button(ui, t, "Genera", false).clicked() {
-                        let nanos = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map(|d| d.subsec_nanos() ^ (d.as_secs() as u32))
-                            .unwrap_or(0x9E3779B9);
-                        self.edit_cfg.lan_token = format!("DP-{:06X}", nanos & 0xFFFFFF);
-                        self.sync_pc();
-                    }
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.edit_cfg.lan_token)
-                            .hint_text("Libero")
-                            .desired_width(105.0)
-                            .margin(egui::Margin::symmetric(8.0, 5.0)),
-                    );
-                });
-            });
         });
     }
 
-    fn view_display(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
+    // ==================== SEZIONE 1: STILE & PALETTE ====================
+    fn view_style(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
         self.page_header(
             ui,
             t,
-            "Display & Aspetto",
-            "Personalizza in tempo reale il tema Liquid Glass, i colori e la luminosità della board",
+            "Stile & Palette",
+            "Personalizza il materiale visivo, la lingua e l'accento cromatico della dashboard",
         );
 
         let mut changed = false;
 
         glass_card(ui, t, |ui| {
-            ui.set_width(ui.available_width());
-            section_eyebrow(ui, t, "Stile Visivo e Palette");
-            ui.add_space(10.0);
+            section_eyebrow(ui, t, "Estetica Dashboard 800×480");
+            ui.add_space(14.0);
 
-            // Riga Tema
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Tema della Dashboard").font(font_med(14.0)).color(t.ink));
-                    ui.label(RichText::new("Passa tra vetro ghiaccio chiaro e ossidiana scura").size(12.0).color(t.sub));
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            setting_row(
+                ui,
+                t,
+                "Tema della Dashboard",
+                "Scegli tra vetro ghiaccio chiaro oppure ossidiana scura ad alto contrasto",
+                |ui| {
                     changed |= segmented_pills(
                         ui,
                         t,
                         &mut self.edit_cfg.board.theme,
                         &[(0, "Chiaro"), (1, "Scuro")],
                     );
-                });
-            });
+                },
+            );
 
             thin_divider(ui, t);
 
-            // Riga Lingua
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Lingua Interfaccia Board").font(font_med(14.0)).color(t.ink));
-                    ui.label(RichText::new("Formatta date, meteo ed etichette sullo schermo 4\"").size(12.0).color(t.sub));
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            setting_row(
+                ui,
+                t,
+                "Lingua Interfaccia",
+                "Formatta data estesa, condizioni meteo ed etichette sullo schermo 4 pollici",
+                |ui| {
                     changed |= segmented_pills(
                         ui,
                         t,
                         &mut self.edit_cfg.board.lang,
                         &[(0, "Italiano"), (1, "English")],
                     );
-                });
-            });
+                },
+            );
 
             thin_divider(ui, t);
 
-            // Riga Palette Accenti (6 cerchi reali con anello attivo)
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Colore Accento").font(font_med(14.0)).color(t.ink));
-                    let cur_name = ACCENT_PALETTES
-                        .get(self.edit_cfg.board.accent.clamp(0, 5) as usize)
-                        .map(|p| p.0)
-                        .unwrap_or("Ghiaccio");
-                    ui.label(RichText::new(format!("Selezionato: {}", cur_name)).size(12.0).color(t.accent));
-                });
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    for (idx, (_name, col)) in ACCENT_PALETTES.iter().enumerate().rev() {
-                        let sel = self.edit_cfg.board.accent == idx as i32;
-                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
-                        if resp.clicked() {
-                            self.edit_cfg.board.accent = idx as i32;
-                            changed = true;
-                        }
-                        let p = ui.painter();
-                        if sel {
-                            p.circle_stroke(r.center(), 14.5, Stroke::new(2.0_f32, *col));
-                            p.circle_filled(r.center(), 10.5, *col);
-                        } else {
-                            let rad = if resp.hovered() { 12.0 } else { 11.0 };
-                            p.circle_filled(r.center(), rad, *col);
-                            p.circle_stroke(
-                                r.center(),
-                                rad,
-                                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 160)),
-                            );
-                        }
+            let cur_name = ACCENT_PALETTES
+                .get(self.edit_cfg.board.accent.clamp(0, 5) as usize)
+                .map(|p| p.0)
+                .unwrap_or("Ghiaccio");
+            let desc = format!("Tinta attiva sugli indicatori e sui gauge: {}", cur_name);
+            setting_row(ui, t, "Colore Accento", &desc, |ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                for (idx, (name, col)) in ACCENT_PALETTES.iter().enumerate().rev() {
+                    let sel = self.edit_cfg.board.accent == idx as i32;
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+                    if resp.clicked() {
+                        self.edit_cfg.board.accent = idx as i32;
+                        changed = true;
                     }
-                });
-            });
-        });
-
-        ui.add_space(16.0);
-
-        glass_card(ui, t, |ui| {
-            ui.set_width(ui.available_width());
-            section_eyebrow(ui, t, "Pannello MIPI-DSI 800×480 e Risparmio Energetico");
-            ui.add_space(10.0);
-
-            // Luminosita'
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Luminosità Schermo").font(font_med(14.0)).color(t.ink));
-                    ui.label(
-                        RichText::new(format!("Retroilluminazione attuale: {}%", self.edit_cfg.board.brightness))
-                            .size(12.0)
-                            .color(t.sub),
+                    let p = ui.painter();
+                    let rad = if sel {
+                        12.0
+                    } else if resp.hovered() {
+                        13.0
+                    } else {
+                        11.5
+                    };
+                    if sel {
+                        p.circle_stroke(r.center(), 16.0, Stroke::new(2.0_f32, *col));
+                    }
+                    p.circle_filled(
+                        r.center() + Vec2::new(0.0, 2.0),
+                        rad,
+                        Color32::from_rgba_unmultiplied(0, 15, 40, 35),
                     );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    changed |= glass_slider_i32(ui, t, &mut self.edit_cfg.board.brightness, 20..=100, 240.0);
-                });
-            });
-
-            thin_divider(ui, t);
-
-            // StandBy Auto
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Orologio StandBy Automatico").font(font_med(14.0)).color(t.ink));
-                    ui.label(RichText::new("Attenua il display mostrando l'orologio notturno").size(12.0).color(t.sub));
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    changed |= segmented_pills(
-                        ui,
-                        t,
-                        &mut self.edit_cfg.board.auto_ambient,
-                        &[(0, "Mai"), (1, "5 min"), (2, "15 min"), (3, "No PC")],
+                    p.circle_filled(r.center(), rad, *col);
+                    // Punto di rifrazione speculare sulla sfera di vetro
+                    p.circle_filled(
+                        r.center() - Vec2::new(rad * 0.34, rad * 0.34),
+                        rad * 0.28,
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 135),
                     );
-                });
-            });
-
-            thin_divider(ui, t);
-
-            // Soglia Temperatura & Campionamento
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Soglia Allerta Temperatura").font(font_med(14.0)).color(t.ink));
-                    ui.label(RichText::new("Colora l'arco CPU/GPU in ambra oltre la soglia").size(12.0).color(t.sub));
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    changed |= segmented_pills(
-                        ui,
-                        t,
-                        &mut self.edit_cfg.board.warn_temp_c,
-                        &[(75, "75°C"), (80, "80°C"), (85, "85°C")],
-                    );
-                });
-            });
-
-            thin_divider(ui, t);
-
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Frequenza Aggiornamento").font(font_med(14.0)).color(t.ink));
-                    ui.label(RichText::new("Intervallo di invio telemetria dal PC alla scheda").size(12.0).color(t.sub));
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    changed |= segmented_pills(
-                        ui,
-                        t,
-                        &mut self.edit_cfg.board.interval_idx,
-                        &[(0, "0.5 s"), (1, "1.0 s"), (2, "2.0 s")],
-                    );
-                });
-            });
-
-            thin_divider(ui, t);
-
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Ruota Orientamento di 180°").font(font_med(14.0)).color(t.ink));
-                    ui.label(RichText::new("Permette di posizionare il cavo di alimentazione a destra o sinistra").size(12.0).color(t.sub));
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    changed |= glass_switch(ui, t, &mut self.edit_cfg.board.flip_180);
-                });
+                    resp.on_hover_text(*name);
+                }
             });
         });
 
@@ -738,16 +623,96 @@ impl DesktopPanelApp {
         }
     }
 
+    // ==================== SEZIONE 2: DISPLAY & RISPARMIO ====================
+    fn view_display(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
+        self.page_header(
+            ui,
+            t,
+            "Display & StandBy",
+            "Controlla la retroilluminazione hardware MIPI-DSI, l'orientamento e la pausa automatica",
+        );
+
+        let mut board_changed = false;
+        let mut pc_changed = false;
+
+        glass_card(ui, t, |ui| {
+            section_eyebrow(ui, t, "Pannello Touch 4\" · STM32MP157F-DK2");
+            ui.add_space(14.0);
+
+            let br_desc = format!(
+                "Intensità attuale del pannello: {}%",
+                self.edit_cfg.board.brightness
+            );
+            setting_row(ui, t, "Luminosità Schermo", &br_desc, |ui| {
+                board_changed |=
+                    glass_slider_i32(ui, t, &mut self.edit_cfg.board.brightness, 20..=100, 250.0);
+            });
+
+            thin_divider(ui, t);
+
+            setting_row(
+                ui,
+                t,
+                "Orologio StandBy su Inattività",
+                "Mostra l'orologio notturno attenuato dopo un periodo senza tocchi o a PC spento",
+                |ui| {
+                    board_changed |= segmented_pills(
+                        ui,
+                        t,
+                        &mut self.edit_cfg.board.auto_ambient,
+                        &[(0, "Mai"), (1, "5 min"), (2, "15 min"), (3, "No PC")],
+                    );
+                },
+            );
+
+            thin_divider(ui, t);
+
+            setting_row(
+                ui,
+                t,
+                "Sincronizza col Monitor di Windows (Win+L)",
+                "Attenua o spegne automaticamente il display quando blocchi o sospendi il PC",
+                |ui| {
+                    pc_changed |= segmented_pills(
+                        ui,
+                        t,
+                        &mut self.edit_cfg.pc_power_sync,
+                        &[(0, "Off"), (1, "StandBy"), (2, "Buio 0%")],
+                    );
+                },
+            );
+
+            thin_divider(ui, t);
+
+            setting_row(
+                ui,
+                t,
+                "Ruota Orientamento di 180°",
+                "Inverte il quadro orizzontale per far uscire il cavo USB-C a destra oppure a sinistra",
+                |ui| {
+                    board_changed |= glass_switch(ui, t, &mut self.edit_cfg.board.flip_180);
+                },
+            );
+        });
+
+        if board_changed {
+            self.sync_board();
+        }
+        if pc_changed {
+            self.sync_pc();
+        }
+    }
+
+    // ==================== SEZIONE 3: METEO ====================
     fn view_weather(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
         self.page_header(
             ui,
             t,
             "Città & Meteo",
-            "Configura la località per le condizioni attuali e le previsioni a 5 giorni (Open-Meteo)",
+            "Imposta la località per temperatura attuale e previsioni a 5 giorni (Open-Meteo)",
         );
 
         glass_card(ui, t, |ui| {
-            ui.set_width(ui.available_width());
             section_eyebrow(ui, t, "Località Attiva");
             ui.add_space(8.0);
 
@@ -756,24 +721,23 @@ impl DesktopPanelApp {
             } else {
                 self.snap.preview.weather_summary.clone()
             };
-            ui.label(RichText::new(summary).font(font_semi(22.0)).color(t.accent));
-            ui.add_space(14.0);
+            ui.label(RichText::new(summary).font(font_semi(24.0)).color(t.accent));
+            ui.add_space(16.0);
 
-            // Barra di ricerca stile pillola Liquid Glass (come in Figura 1)
             egui::Frame::none()
-                .fill(t.input_fill)
-                .stroke(Stroke::new(1.0_f32, t.divider))
-                .rounding(Rounding::same(12.0))
-                .inner_margin(egui::Margin::symmetric(12.0, 7.0))
+                .fill(t.surface_tint)
+                .stroke(Stroke::new(1.0_f32, t.edge_border))
+                .rounding(Rounding::same(13.0))
+                .inner_margin(egui::Margin::symmetric(14.0, 8.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let (sr, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                        let (sr, _) = ui.allocate_exact_size(Vec2::splat(17.0), Sense::hover());
                         icons::icon_search(ui.painter(), sr, t.muted);
                         let te = ui.add(
                             egui::TextEdit::singleline(&mut self.city_query)
                                 .frame(false)
-                                .hint_text("Cerca qualsiasi città (es. Acireale, Catania, Roma...)")
-                                .desired_width(340.0),
+                                .hint_text("Cerca qualsiasi città (es. Catania, Acireale, Milano...)")
+                                .desired_width(380.0),
                         );
                         let enter = te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -792,14 +756,14 @@ impl DesktopPanelApp {
                 });
 
             if !self.city_results.is_empty() {
-                ui.add_space(14.0);
-                section_eyebrow(ui, t, "Risultati Ricerca");
+                ui.add_space(16.0);
+                section_eyebrow(ui, t, "Risultati");
                 ui.add_space(8.0);
-                for item in self.city_results.clone() {
+                for item in self.city_results.iter().take(4).cloned().collect::<Vec<_>>() {
                     egui::Frame::none()
-                        .fill(t.input_fill)
+                        .fill(t.surface_tint)
                         .stroke(Stroke::new(1.0_f32, t.divider))
-                        .rounding(Rounding::same(11.0))
+                        .rounding(Rounding::same(12.0))
                         .inner_margin(egui::Margin::symmetric(14.0, 9.0))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -812,7 +776,7 @@ impl DesktopPanelApp {
                                     );
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if glass_button(ui, t, "Imposta città", false).clicked() {
+                                    if glass_button(ui, t, "Imposta", false).clicked() {
                                         self.edit_cfg.city = item.name.clone();
                                         self.city_query = item.name;
                                         self.sync_pc();
@@ -826,80 +790,164 @@ impl DesktopPanelApp {
         });
     }
 
-    fn view_shortcuts(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
+    // ==================== SEZIONE 4: AZIONI TOUCH (GRIGLIA VISUALE 4x2) ====================
+    fn view_actions(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
         self.page_header(
             ui,
             t,
-            "Shortcuts Rapidi",
-            "Personalizza gli 8 pulsanti touch sulla schermata Shortcuts della board",
+            "Azioni Rapide Touch",
+            "Seleziona un tasto della griglia 4×2 per personalizzarne funzione e collegamento",
         );
 
+        // 1. Griglia visuale 4x2 identica alla disposizione fisica sulla STM32MP157
         glass_card(ui, t, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                section_eyebrow(ui, t, "Griglia 8 Azioni Touch");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if glass_button(ui, t, "Salva Modifiche", true).clicked() {
-                        self.sync_pc();
+            section_eyebrow(ui, t, "Mappa Tasti sulla Board (Tocca per modificare)");
+            ui.add_space(12.0);
+
+            for row in 0..2 {
+                ui.columns(4, |cols| {
+                    for col in 0..4 {
+                        let idx = row * 4 + col;
+                        let sel = self.selected_sc == idx;
+                        let (title, sub) = self
+                            .edit_cfg
+                            .shortcuts
+                            .get(idx)
+                            .map(|s| (s.title.clone(), s.sub.clone()))
+                            .unwrap_or_default();
+
+                        let w = cols[col].available_width();
+                        let (rect, resp) =
+                            cols[col].allocate_exact_size(Vec2::new(w, 72.0), Sense::click());
+                        if resp.clicked() {
+                            self.selected_sc = idx;
+                        }
+
+                        let fill = if sel {
+                            if t.dark {
+                                t.rail_active
+                            } else {
+                                Color32::from_rgba_unmultiplied(10, 108, 240, 18)
+                            }
+                        } else if resp.hovered() {
+                            if t.dark {
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+                            } else {
+                                Color32::from_rgba_unmultiplied(220, 235, 252, 185)
+                            }
+                        } else if t.dark {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 11)
+                        } else {
+                            Color32::from_rgba_unmultiplied(232, 242, 252, 175)
+                        };
+                        let border = if sel {
+                            Stroke::new(1.8_f32, t.accent)
+                        } else {
+                            Stroke::new(1.0_f32, t.divider)
+                        };
+
+                        let p = cols[col].painter();
+                        p.rect(rect, Rounding::same(14.0), fill, border);
+
+                        let g_sub = p.layout_no_wrap(
+                            format!("{:02} · {}", idx + 1, sub.to_uppercase()),
+                            font_semi(10.0),
+                            if sel { t.accent } else { t.muted },
+                        );
+                        p.galley(Pos2::new(rect.left() + 14.0, rect.top() + 14.0), g_sub, t.accent);
+
+                        let g_tit = p.layout_no_wrap(title, font_semi(13.8), t.ink);
+                        p.galley(Pos2::new(rect.left() + 14.0, rect.top() + 36.0), g_tit, t.ink);
                     }
                 });
-            });
-            ui.add_space(10.0);
-
-            let snap_cfg = self.edit_cfg.clone();
-            for (idx, sc) in self.edit_cfg.shortcuts.iter_mut().enumerate() {
-                if idx > 0 {
-                    thin_divider(ui, t);
+                if row == 0 {
+                    ui.add_space(10.0);
                 }
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{:02}", idx + 1))
-                            .font(font_semi(12.0))
-                            .color(t.muted),
-                    );
-                    ui.add(
-                        egui::TextEdit::singleline(&mut sc.title)
-                            .hint_text("Titolo")
-                            .desired_width(115.0)
-                            .margin(egui::Margin::symmetric(8.0, 5.0)),
-                    );
-                    ui.add(
-                        egui::TextEdit::singleline(&mut sc.sub)
-                            .hint_text("Categoria")
-                            .desired_width(72.0)
-                            .margin(egui::Margin::symmetric(8.0, 5.0)),
-                    );
+            }
+        });
 
-                    egui::ComboBox::from_id_salt(format!("sc_kind_{}", idx))
-                        .width(122.0)
-                        .selected_text(match sc.kind.as_str() {
-                            "sys" => "Sistema",
-                            "app" => "Applicazione",
-                            _ => "Sito Chrome",
-                        })
-                        .show_ui(ui, |ui| {
-                            if ui.selectable_value(&mut sc.kind, "url".into(), "Sito Chrome").clicked() {
-                                sc.sub = "CHROME".into();
-                            }
-                            if ui.selectable_value(&mut sc.kind, "sys".into(), "Sistema").clicked() {
-                                sc.sub = "SISTEMA".into();
-                                if !SYS_ACTIONS.iter().any(|(k, _)| *k == sc.target) {
-                                    sc.target = "mute_master".into();
+        ui.add_space(16.0);
+
+        // 2. Inspector pulito per il singolo tasto selezionato
+        let sel_idx = self.selected_sc.min(self.edit_cfg.shortcuts.len().saturating_sub(1));
+        let snap_cfg = self.edit_cfg.clone();
+        let mut do_save = false;
+        let mut test_id: Option<String> = None;
+
+        if let Some(sc) = self.edit_cfg.shortcuts.get_mut(sel_idx) {
+            glass_card(ui, t, |ui| {
+                ui.horizontal(|ui| {
+                    section_eyebrow(ui, t, &format!("Modifica Tasto {:02}", sel_idx + 1));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if glass_button(ui, t, "Salva Tasto", true).clicked() {
+                            do_save = true;
+                        }
+                        ui.add_space(6.0);
+                        if glass_button(ui, t, "Prova sul PC", false).clicked() {
+                            test_id = Some(sc.id.clone());
+                        }
+                    });
+                });
+
+                ui.add_space(12.0);
+
+                let mut kind_idx = match sc.kind.as_str() {
+                    "sys" => 1,
+                    "app" => 2,
+                    _ => 0,
+                };
+                setting_row(
+                    ui,
+                    t,
+                    "Tipo di Azione",
+                    "Scegli se aprire una pagina web in Chrome, un comando di sistema o un'app",
+                    |ui| {
+                        if segmented_pills(
+                            ui,
+                            t,
+                            &mut kind_idx,
+                            &[(0, "Sito Web"), (1, "Sistema"), (2, "App")],
+                        ) {
+                            match kind_idx {
+                                1 => {
+                                    sc.kind = "sys".into();
+                                    sc.sub = "SISTEMA".into();
+                                    if !SYS_ACTIONS.iter().any(|(k, _)| *k == sc.target) {
+                                        sc.target = "mute_master".into();
+                                    }
+                                }
+                                2 => {
+                                    sc.kind = "app".into();
+                                    sc.sub = "APP".into();
+                                }
+                                _ => {
+                                    sc.kind = "url".into();
+                                    sc.sub = "CHROME".into();
                                 }
                             }
-                            if ui.selectable_value(&mut sc.kind, "app".into(), "Applicazione").clicked() {
-                                sc.sub = "APP".into();
-                            }
-                        });
+                        }
+                    },
+                );
 
+                thin_divider(ui, t);
+
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Etichetta:").font(font_med(13.5)).color(t.ink));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut sc.title)
+                            .desired_width(150.0)
+                            .margin(egui::Margin::symmetric(10.0, 6.0)),
+                    );
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("Destinazione:").font(font_med(13.5)).color(t.ink));
                     if sc.kind == "sys" {
                         let cur_lbl = SYS_ACTIONS
                             .iter()
                             .find(|(k, _)| *k == sc.target)
                             .map(|(_, l)| *l)
                             .unwrap_or("Muto / Attivo Audio Master");
-                        egui::ComboBox::from_id_salt(format!("sc_sys_{}", idx))
-                            .width(205.0)
+                        egui::ComboBox::from_id_salt("sc_inspector_sys")
+                            .width(260.0)
                             .selected_text(cur_lbl)
                             .show_ui(ui, |ui| {
                                 for (k, lbl) in SYS_ACTIONS {
@@ -909,159 +957,173 @@ impl DesktopPanelApp {
                     } else {
                         ui.add(
                             egui::TextEdit::singleline(&mut sc.target)
-                                .hint_text("https://... oppure percorso file")
-                                .desired_width(205.0)
-                                .margin(egui::Margin::symmetric(8.0, 5.0)),
+                                .hint_text("https://... oppure percorso eseguibile")
+                                .desired_width(290.0)
+                                .margin(egui::Margin::symmetric(10.0, 6.0)),
                         );
                     }
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let (pr, presp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
-                        let bg = if presp.hovered() { t.accent } else { t.accent_soft };
-                        let fg = if presp.hovered() { Color32::WHITE } else { t.accent };
-                        ui.painter().rect_filled(pr, Rounding::same(8.0), bg);
-                        icons::icon_play(ui.painter(), pr, fg);
-                        if presp.on_hover_text("Prova azione sul PC").clicked() {
-                            let _ = ipc_request(&json!({
-                                "op": "test_shortcut",
-                                "id": sc.id,
-                                "cfg": snap_cfg,
-                            }));
-                        }
-                    });
                 });
-            }
-        });
+            });
+        }
+
+        if let Some(id) = test_id {
+            let _ = ipc_request(&json!({
+                "op": "test_shortcut",
+                "id": id,
+                "cfg": snap_cfg,
+            }));
+        }
+        if do_save {
+            self.sync_pc();
+        }
     }
 
+    // ==================== SEZIONE 5: SISTEMA, SENSORI & SICUREZZA ====================
     fn view_system(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
         self.page_header(
             ui,
             t,
             "Sistema & Sensori",
-            "Gestisci l'esecuzione in background su Windows e i driver opzionali di lettura hardware",
+            "Campionamento telemetria, driver opzionali, avvio automatico e sicurezza LAN",
         );
 
+        let mut board_changed = false;
+        let mut pc_changed = false;
+
         glass_card(ui, t, |ui| {
-            ui.set_width(ui.available_width());
-            section_eyebrow(ui, t, "Avvio ed Esecuzione in Background");
-            ui.add_space(10.0);
+            section_eyebrow(ui, t, "Sensori Hardware");
+            ui.add_space(12.0);
 
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Avvia automaticamente all'accesso di Windows")
-                            .font(font_med(14.0))
-                            .color(t.ink),
-                    );
-                    ui.label(
-                        RichText::new("Esegue silenziosamente il servizio nella System Tray senza aprire finestre")
-                            .size(12.0)
-                            .color(t.sub),
-                    );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if glass_switch(ui, t, &mut self.edit_autostart) {
-                        self.sync_pc();
-                    }
-                });
-            });
-
-            thin_divider(ui, t);
-
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Sincronizza Display Board col Monitor PC (Win+L / StandBy)")
-                            .font(font_med(14.0))
-                            .color(t.ink),
-                    );
-                    ui.label(
-                        RichText::new(
-                            "Attenua o spegne lo schermo 4\" quando blocchi la sessione o il monitor va in pausa",
-                        )
-                        .size(12.0)
-                        .color(t.sub),
-                    );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if segmented_pills(
+            setting_row(
+                ui,
+                t,
+                "Frequenza di Campionamento",
+                "Intervallo di aggiornamento dei dati inviati dal PC alla STM32MP157",
+                |ui| {
+                    board_changed |= segmented_pills(
                         ui,
                         t,
-                        &mut self.edit_cfg.pc_power_sync,
-                        &[(0, "Off"), (1, "StandBy"), (2, "Buio 0%")],
-                    ) {
-                        self.sync_pc();
-                    }
-                });
-            });
+                        &mut self.edit_cfg.board.interval_idx,
+                        &[(0, "0.5 s"), (1, "1.0 s"), (2, "2.0 s")],
+                    );
+                },
+            );
 
             thin_divider(ui, t);
 
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(
-                        RichText::new("Temperatura CPU (LibreHardwareMonitor + PawnIO)")
-                            .font(font_med(14.0))
-                            .color(t.ink),
+            setting_row(
+                ui,
+                t,
+                "Soglia Allerta Temperatura",
+                "Colora in ambra gli archi CPU e GPU al superamento della temperatura scelta",
+                |ui| {
+                    board_changed |= segmented_pills(
+                        ui,
+                        t,
+                        &mut self.edit_cfg.board.warn_temp_c,
+                        &[(75, "75°C"), (80, "80°C"), (85, "85°C")],
                     );
-                    ui.label(
-                        RichText::new(
-                            "Disattivato di default: nessun processo o handle driver aperto (compatibile con FACEIT / Vanguard)",
-                        )
-                        .size(12.0)
-                        .color(t.sub),
-                    );
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if glass_switch(ui, t, &mut self.edit_cfg.cpu_temp) {
-                        self.sync_board();
-                    }
-                });
-            });
+                },
+            );
+
+            thin_divider(ui, t);
+
+            setting_row(
+                ui,
+                t,
+                "Temperatura CPU (LibreHardwareMonitor + PawnIO)",
+                "Disattivato di default per compatibilità totale con anti-cheat (FACEIT / Vanguard)",
+                |ui| {
+                    board_changed |= glass_switch(ui, t, &mut self.edit_cfg.cpu_temp);
+                },
+            );
         });
 
         ui.add_space(16.0);
 
         glass_card(ui, t, |ui| {
-            ui.set_width(ui.available_width());
-            section_eyebrow(ui, t, "Diagnostica Servizio");
-            ui.add_space(10.0);
+            section_eyebrow(ui, t, "Servizio Windows & Sicurezza");
+            ui.add_space(12.0);
 
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("Percorso configurazione utente").font(font_med(13.5)).color(t.ink));
-                    ui.label(
-                        RichText::new(crate::config::config_file_path().display().to_string())
-                            .size(12.0)
-                            .color(t.sub),
-                    );
-                });
+            setting_row(
+                ui,
+                t,
+                "Avvia automaticamente all'accesso di Windows",
+                "Esegue il servizio silenziosamente nella System Tray a zero impatto GPU",
+                |ui| {
+                    pc_changed |= glass_switch(ui, t, &mut self.edit_autostart);
+                },
+            );
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let font = font_med(12.5);
-                    let fg = Color32::WHITE;
-                    let galley = ui
-                        .painter()
-                        .layout_no_wrap("Arresta Servizio Background".to_owned(), font, fg);
-                    let (r, resp) =
-                        ui.allocate_exact_size(Vec2::new(galley.size().x + 24.0, 32.0), Sense::click());
-                    ui.painter().rect_filled(r, Rounding::same(9.5), t.danger);
-                    ui.painter().galley(
-                        Pos2::new(
-                            r.center().x - galley.size().x * 0.5,
-                            r.center().y - galley.size().y * 0.5,
-                        ),
-                        galley,
-                        fg,
-                    );
-                    if resp.clicked() {
-                        let _ = ipc_request(&json!({"op": "quit"}));
-                        std::process::exit(0);
+            thin_divider(ui, t);
+
+            let mut gen_tok = false;
+            let mut apply_tok = false;
+            setting_row(
+                ui,
+                t,
+                "Codice di Sicurezza LAN (Opzionale)",
+                "Protegge comandi su Wi-Fi condivise · lascia vuoto sulla rete di casa",
+                |ui| {
+                    if glass_button(ui, t, "Applica", false).clicked() {
+                        apply_tok = true;
                     }
-                });
+                    if glass_button(ui, t, "Genera", false).clicked() {
+                        gen_tok = true;
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.edit_cfg.lan_token)
+                            .hint_text("Libero")
+                            .desired_width(105.0)
+                            .margin(egui::Margin::symmetric(10.0, 6.0)),
+                    );
+                },
+            );
+            if gen_tok {
+                let nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos() ^ (d.as_secs() as u32))
+                    .unwrap_or(0x9E3779B9);
+                self.edit_cfg.lan_token = format!("DP-{:06X}", nanos & 0xFFFFFF);
+                pc_changed = true;
+            }
+            if apply_tok {
+                pc_changed = true;
+            }
+
+            thin_divider(ui, t);
+
+            let cfg_path = crate::config::config_file_path().display().to_string();
+            setting_row(ui, t, "Servizio in Background", &cfg_path, |ui| {
+                let font = font_med(12.4);
+                let fg = Color32::WHITE;
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap("Arresta Servizio".to_owned(), font, fg);
+                let (r, resp) =
+                    ui.allocate_exact_size(Vec2::new(galley.size().x + 26.0, 32.0), Sense::click());
+                ui.painter().rect_filled(r, Rounding::same(10.5), t.danger);
+                ui.painter().galley(
+                    Pos2::new(
+                        r.center().x - galley.size().x * 0.5,
+                        r.center().y - galley.size().y * 0.5,
+                    ),
+                    galley,
+                    fg,
+                );
+                if resp.clicked() {
+                    let _ = ipc_request(&json!({"op": "quit"}));
+                    std::process::exit(0);
+                }
             });
         });
+
+        if board_changed {
+            self.sync_board();
+        }
+        if pc_changed {
+            self.sync_pc();
+        }
     }
 }
 
@@ -1081,10 +1143,15 @@ impl eframe::App for DesktopPanelApp {
         apply_base_visuals(ctx, &theme);
         paint_liquid_backdrop(ctx, &theme);
 
-        self.render_sidebar(ctx, &theme);
+        self.render_icon_rail(ctx, &theme);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().inner_margin(egui::Margin::symmetric(28.0, 24.0)))
+            .frame(egui::Frame::none().inner_margin(egui::Margin {
+                left: 18.0,
+                right: 28.0,
+                top: 22.0,
+                bottom: 20.0,
+            }))
             .show(ctx, |ui| {
                 let content_w = ui.available_width();
                 egui::ScrollArea::vertical()
@@ -1092,17 +1159,18 @@ impl eframe::App for DesktopPanelApp {
                     .show(ui, |ui| {
                         ui.set_width(content_w);
                         ui.set_max_width(content_w);
-                        match self.page {
-                            NavPage::Overview => self.view_overview(ui, &theme),
-                            NavPage::Display => self.view_display(ui, &theme),
-                            NavPage::Weather => self.view_weather(ui, &theme),
-                            NavPage::Shortcuts => self.view_shortcuts(ui, &theme),
-                            NavPage::System => self.view_system(ui, &theme),
+                        match self.section {
+                            NavSection::Network => self.view_network(ui, &theme),
+                            NavSection::Style => self.view_style(ui, &theme),
+                            NavSection::Display => self.view_display(ui, &theme),
+                            NavSection::Weather => self.view_weather(ui, &theme),
+                            NavSection::Actions => self.view_actions(ui, &theme),
+                            NavSection::System => self.view_system(ui, &theme),
                         }
                     });
             });
 
-        // Supporto esportazione screenshot ad alta definizione (--dump-ui <percorso.png>)
+        // Esportazione screenshot (--dump-ui <percorso.png> [--dark] [--page N])
         if let Some(ref out_path) = self.dump_path.clone() {
             ctx.request_repaint();
             self.dump_frames += 1;
@@ -1138,12 +1206,16 @@ impl eframe::App for DesktopPanelApp {
     }
 }
 
-pub fn run_settings_window(dump_path: Option<PathBuf>) {
+pub fn run_settings_window(
+    dump_path: Option<PathBuf>,
+    start_dark: bool,
+    start_page: Option<usize>,
+) {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Desk Panel — Impostazioni")
-            .with_inner_size([960.0, 640.0])
-            .with_min_inner_size([840.0, 540.0]),
+            .with_inner_size([980.0, 640.0])
+            .with_min_inner_size([860.0, 560.0]),
         ..Default::default()
     };
 
@@ -1152,7 +1224,7 @@ pub fn run_settings_window(dump_path: Option<PathBuf>) {
         options,
         Box::new(move |cc| {
             install_inter_fonts(&cc.egui_ctx);
-            Ok(Box::new(DesktopPanelApp::new(dump_path)))
+            Ok(Box::new(DesktopPanelApp::new(dump_path, start_dark, start_page)))
         }),
     );
 }

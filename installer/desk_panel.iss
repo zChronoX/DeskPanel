@@ -1,7 +1,7 @@
 ; Inno Setup 6 Script — Desk Panel MP157 (Rust Background Agent + Native Settings)
 
 #define MyAppName "Desk Panel MP157"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Giovanni — STM32MP157 Project"
 #define MyAppExeName "desk_panel_agent.exe"
 
@@ -10,7 +10,8 @@ AppId={{8D4F61C2-5E1B-4A93-9B72-3C8A19D4E157}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\DeskPanelMP157
+DefaultDirName={localappdata}\Programs\DeskPanelMP157
+UsePreviousAppDir=no
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -48,3 +49,13 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Avvia {#MyAppName} e apri le Im
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "StopDeskPanelAgent"
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec('taskkill.exe', '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(250);
+  Result := '';
+end;

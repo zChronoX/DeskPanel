@@ -87,10 +87,32 @@ pub fn ipc_request(req: &serde_json::Value) -> Option<serde_json::Value> {
     serde_json::from_str(resp.trim()).ok()
 }
 
+pub const DAEMON_UI_GEN: i64 = 2;
+
 pub fn is_daemon_running() -> bool {
     ipc_request(&json!({"op": "ping"}))
         .and_then(|v| v.get("ok").and_then(|b| b.as_bool()))
         .unwrap_or(false)
+}
+
+/// Se e' in esecuzione una versione precedente del demone in background, la chiude pulitamente
+/// cosi' il nuovo eseguibile sostituisce subito sia il servizio Tray sia la UI.
+pub fn stop_legacy_daemon_if_needed() -> bool {
+    if let Some(resp) = ipc_request(&json!({"op": "ping"})) {
+        let gen = resp.get("ui_gen").and_then(|v| v.as_i64()).unwrap_or(0);
+        if gen < DAEMON_UI_GEN {
+            let _ = ipc_request(&json!({"op": "quit"}));
+            for _ in 0..20 {
+                thread::sleep(Duration::from_millis(80));
+                if !is_daemon_running() {
+                    break;
+                }
+            }
+            return false;
+        }
+        return true;
+    }
+    false
 }
 
 fn parse_target_sockaddr(target: &str) -> Option<SocketAddr> {
@@ -179,7 +201,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                     };
                     let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
                     let reply = match op {
-                        "ping" => json!({"ok": true}),
+                        "ping" => json!({"ok": true, "ui_gen": DAEMON_UI_GEN}),
                         "open_settings" => {
                             sh2.open_settings_window();
                             json!({"ok": true})

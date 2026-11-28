@@ -1,28 +1,34 @@
 use eframe::egui::{Color32, Painter, Pos2, Rect, Rounding, Shape, Stroke, Vec2};
 
-/// Disegna il marchio geometrico "Desk Panel" (doppia capsula inclinata + punto luminoso, ispirato al design Liquid Glass)
+/// Marchio geometrico minimale "Desk Panel" (doppia capsula inclinata + punti luce)
 pub fn draw_brand_mark(p: &Painter, rect: Rect, primary: Color32, secondary: Color32) {
     let c = rect.center();
-    let s = rect.width().min(rect.height()) * 0.44;
-    let w = (s * 0.34).max(3.2);
+    let s = rect.width().min(rect.height()) * 0.42;
+    let w = (s * 0.34).max(3.0);
 
     p.line_segment(
-        [Pos2::new(c.x - s * 0.65, c.y + s * 0.55), Pos2::new(c.x - s * 0.05, c.y - s * 0.55)],
+        [
+            Pos2::new(c.x - s * 0.62, c.y + s * 0.52),
+            Pos2::new(c.x - s * 0.04, c.y - s * 0.52),
+        ],
         Stroke::new(w, primary),
     );
     p.line_segment(
-        [Pos2::new(c.x + s * 0.02, c.y + s * 0.55), Pos2::new(c.x + s * 0.52, c.y - s * 0.32)],
+        [
+            Pos2::new(c.x + s * 0.04, c.y + s * 0.52),
+            Pos2::new(c.x + s * 0.54, c.y - s * 0.30),
+        ],
         Stroke::new(w, secondary),
     );
-    p.circle_filled(Pos2::new(c.x - s * 0.68, c.y - s * 0.45), w * 0.52, secondary);
-    p.circle_filled(Pos2::new(c.x + s * 0.68, c.y - s * 0.58), w * 0.52, primary);
+    p.circle_filled(Pos2::new(c.x - s * 0.66, c.y - s * 0.44), w * 0.50, secondary);
+    p.circle_filled(Pos2::new(c.x + s * 0.66, c.y - s * 0.56), w * 0.50, primary);
 }
 
-/// Icona 0: Griglia Bento 2x2 arrotondata (Panoramica & Rete)
+/// Icona 0: Griglia Bento 2x2 arrotondata (Rete & Panoramica)
 pub fn icon_grid(p: &Painter, rect: Rect, color: Color32) {
-    let st = Stroke::new(1.5_f32, color);
+    let st = Stroke::new(1.65_f32, color);
     let r = rect.shrink(rect.width() * 0.16);
-    let gap = r.width() * 0.16;
+    let gap = r.width() * 0.18;
     let cell = (r.width() - gap) * 0.5;
     for row in 0..2 {
         for col in 0..2 {
@@ -31,29 +37,54 @@ pub fn icon_grid(p: &Painter, rect: Rect, color: Color32) {
                 r.min.y + row as f32 * (cell + gap),
             );
             let sub = Rect::from_min_size(min, Vec2::splat(cell));
-            p.rect_stroke(sub, Rounding::same(2.2), st);
+            p.rect_stroke(sub, Rounding::same(2.4), st);
         }
     }
 }
 
-/// Icona 1: Sliders / Display (Display & Aspetto)
-pub fn icon_sliders(p: &Painter, rect: Rect, color: Color32) {
-    let st = Stroke::new(1.5_f32, color);
-    let r = rect.shrink(rect.width() * 0.16);
-    let ys = [r.min.y + r.height() * 0.22, r.center().y, r.max.y - r.height() * 0.22];
-    let knobs = [0.68_f32, 0.32, 0.58];
-    for (y, kx) in ys.iter().zip(knobs.iter()) {
-        let cx = r.min.x + r.width() * kx;
-        p.line_segment([Pos2::new(r.min.x, *y), Pos2::new(cx - 3.0, *y)], st);
-        p.line_segment([Pos2::new(cx + 3.0, *y), Pos2::new(r.max.x, *y)], st);
-        p.circle_stroke(Pos2::new(cx, *y), 2.5, st);
-    }
+/// Icona 1: Gocce / Palette cromatica (Stile & Accenti)
+pub fn icon_palette(p: &Painter, rect: Rect, color: Color32) {
+    let st = Stroke::new(1.65_f32, color);
+    let r = rect.shrink(rect.width() * 0.15);
+    let rad = r.width() * 0.29;
+    let c1 = Pos2::new(r.center().x, r.min.y + rad + 0.5);
+    let c2 = Pos2::new(r.min.x + rad + 0.5, r.max.y - rad - 0.5);
+    let c3 = Pos2::new(r.max.x - rad - 0.5, r.max.y - rad - 0.5);
+    p.circle_stroke(c1, rad, st);
+    p.circle_stroke(c2, rad, st);
+    p.circle_stroke(c3, rad, st);
 }
 
-/// Icona 2: Sole + Nuvola minimale (Città & Meteo)
+/// Icona 2: Schermo 16:10 + regolazione luce (Display MIPI-DSI)
+pub fn icon_display(p: &Painter, rect: Rect, color: Color32) {
+    let st = Stroke::new(1.65_f32, color);
+    let r = rect.shrink(rect.width() * 0.14);
+    let scr = Rect::from_min_max(
+        r.min,
+        Pos2::new(r.max.x, r.max.y - r.height() * 0.24),
+    );
+    p.rect_stroke(scr, Rounding::same(3.2), st);
+    let stand_y = r.max.y - 0.5;
+    p.line_segment(
+        [
+            Pos2::new(r.center().x, scr.max.y),
+            Pos2::new(r.center().x, stand_y),
+        ],
+        st,
+    );
+    p.line_segment(
+        [
+            Pos2::new(r.center().x - r.width() * 0.26, stand_y),
+            Pos2::new(r.center().x + r.width() * 0.26, stand_y),
+        ],
+        st,
+    );
+}
+
+/// Icona 3: Sole + Nuvola minimale (Meteo)
 pub fn icon_weather(p: &Painter, rect: Rect, color: Color32) {
-    let st = Stroke::new(1.5_f32, color);
-    let r = rect.shrink(rect.width() * 0.16);
+    let st = Stroke::new(1.65_f32, color);
+    let r = rect.shrink(rect.width() * 0.15);
     let sun_c = Pos2::new(r.min.x + r.width() * 0.34, r.min.y + r.height() * 0.34);
     p.circle_stroke(sun_c, r.width() * 0.20, st);
 
@@ -64,9 +95,9 @@ pub fn icon_weather(p: &Painter, rect: Rect, color: Color32) {
     p.rect_stroke(cloud_rect, Rounding::same(cloud_rect.height() * 0.48), st);
 }
 
-/// Icona 3: Fulmine / Azione rapida (Shortcuts)
+/// Icona 4: Fulmine geometrico (Azioni / Shortcuts)
 pub fn icon_bolt(p: &Painter, rect: Rect, color: Color32) {
-    let st = Stroke::new(1.55_f32, color);
+    let st = Stroke::new(1.65_f32, color);
     let r = rect.shrink(rect.width() * 0.16);
     let pts = [
         Pos2::new(r.min.x + r.width() * 0.56, r.min.y),
@@ -80,12 +111,12 @@ pub fn icon_bolt(p: &Painter, rect: Rect, color: Color32) {
     p.add(Shape::line(pts.to_vec(), st));
 }
 
-/// Icona 4: Chip CPU / Sistema (Sistema & Sensori)
+/// Icona 5: Chip / Sistema
 pub fn icon_chip(p: &Painter, rect: Rect, color: Color32) {
-    let st = Stroke::new(1.5_f32, color);
+    let st = Stroke::new(1.65_f32, color);
     let r = rect.shrink(rect.width() * 0.24);
     p.rect_stroke(r, Rounding::same(3.0), st);
-    let inner = r.shrink(r.width() * 0.26);
+    let inner = r.shrink(r.width() * 0.27);
     p.rect_stroke(inner, Rounding::same(1.2), st);
 
     let pin_len = rect.width() * 0.11;
@@ -101,7 +132,7 @@ pub fn icon_chip(p: &Painter, rect: Rect, color: Color32) {
 
 /// Icona Lente di ricerca
 pub fn icon_search(p: &Painter, rect: Rect, color: Color32) {
-    let st = Stroke::new(1.55_f32, color);
+    let st = Stroke::new(1.6_f32, color);
     let r = rect.shrink(rect.width() * 0.18);
     let c = Pos2::new(r.min.x + r.width() * 0.42, r.min.y + r.height() * 0.42);
     let rad = r.width() * 0.34;
@@ -110,9 +141,9 @@ pub fn icon_search(p: &Painter, rect: Rect, color: Color32) {
     p.line_segment([start, r.max], st);
 }
 
-/// Icona Radar / Discovery Wi-Fi
+/// Icona Onde Wi-Fi
 pub fn icon_wifi(p: &Painter, rect: Rect, color: Color32) {
-    let st = Stroke::new(1.55_f32, color);
+    let st = Stroke::new(1.6_f32, color);
     let r = rect.shrink(rect.width() * 0.18);
     let base = Pos2::new(r.center().x, r.max.y - 2.0);
     p.circle_filled(base, 1.8, color);
@@ -126,18 +157,7 @@ pub fn icon_wifi(p: &Painter, rect: Rect, color: Color32) {
     }
 }
 
-/// Icona Play triangolare pulita
-pub fn icon_play(p: &Painter, rect: Rect, color: Color32) {
-    let r = rect.shrink(rect.width() * 0.26);
-    let pts = vec![
-        Pos2::new(r.min.x + 1.0, r.min.y),
-        Pos2::new(r.max.x, r.center().y),
-        Pos2::new(r.min.x + 1.0, r.max.y),
-    ];
-    p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
-}
-
-/// Mini sparkline morbida per le card KPI in alto (stile riferimento Liquid Glass)
+/// Sparkline morbida con riempimento traslucido sottostante (stile Apple Stocks / Liquid Glass)
 pub fn draw_sparkline(p: &Painter, rect: Rect, values: &[f32], color: Color32) {
     if values.len() < 2 {
         return;
@@ -150,7 +170,7 @@ pub fn draw_sparkline(p: &Painter, rect: Rect, values: &[f32], color: Color32) {
         .enumerate()
         .map(|(i, &v)| {
             let tx = i as f32 / (n - 1) as f32;
-            let ty = ((v - min_v) / (max_v - min_v)).clamp(0.05, 0.95);
+            let ty = ((v - min_v) / (max_v - min_v)).clamp(0.08, 0.92);
             Pos2::new(
                 rect.min.x + tx * rect.width(),
                 rect.max.y - ty * rect.height(),
@@ -158,5 +178,20 @@ pub fn draw_sparkline(p: &Painter, rect: Rect, values: &[f32], color: Color32) {
         })
         .collect();
 
+    // Lavaggio verticale morbido sotto la curva
+    let [cr, cg, cb, _] = color.to_srgba_unmultiplied();
+    let fill_top = Color32::from_rgba_unmultiplied(cr, cg, cb, 34);
+    let fill_bot = Color32::from_rgba_unmultiplied(cr, cg, cb, 0);
+    let mut mesh = eframe::egui::Mesh::default();
+    for (i, pt) in pts.iter().enumerate() {
+        mesh.colored_vertex(*pt, fill_top);
+        mesh.colored_vertex(Pos2::new(pt.x, rect.max.y), fill_bot);
+        if i > 0 {
+            let base = ((i - 1) * 2) as u32;
+            mesh.add_triangle(base, base + 2, base + 1);
+            mesh.add_triangle(base + 2, base + 3, base + 1);
+        }
+    }
+    p.add(Shape::mesh(mesh));
     p.add(Shape::line(pts, Stroke::new(2.0_f32, color)));
 }
