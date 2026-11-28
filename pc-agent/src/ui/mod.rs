@@ -515,6 +515,44 @@ impl DesktopPanelApp {
                     ui.add_space(6.0);
                 }
             }
+
+            thin_divider(ui, t);
+
+            // Codice di pairing LAN opzionale (per reti condivise)
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Codice di Sicurezza LAN (Opzionale)")
+                            .font(font_med(13.5))
+                            .color(t.ink),
+                    );
+                    ui.label(
+                        RichText::new("Protegge shortcuts e audio su Wi-Fi condivise · vuoto = accesso libero")
+                            .size(11.8)
+                            .color(t.sub),
+                    );
+                });
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if glass_button(ui, t, "Applica", false).clicked() {
+                        self.sync_pc();
+                    }
+                    if glass_button(ui, t, "Genera", false).clicked() {
+                        let nanos = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.subsec_nanos() ^ (d.as_secs() as u32))
+                            .unwrap_or(0x9E3779B9);
+                        self.edit_cfg.lan_token = format!("DP-{:06X}", nanos & 0xFFFFFF);
+                        self.sync_pc();
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.edit_cfg.lan_token)
+                            .hint_text("Libero")
+                            .desired_width(105.0)
+                            .margin(egui::Margin::symmetric(8.0, 5.0)),
+                    );
+                });
+            });
         });
     }
 
@@ -924,6 +962,35 @@ impl DesktopPanelApp {
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if glass_switch(ui, t, &mut self.edit_autostart) {
+                        self.sync_pc();
+                    }
+                });
+            });
+
+            thin_divider(ui, t);
+
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Sincronizza Display Board col Monitor PC (Win+L / StandBy)")
+                            .font(font_med(14.0))
+                            .color(t.ink),
+                    );
+                    ui.label(
+                        RichText::new(
+                            "Attenua o spegne lo schermo 4\" quando blocchi la sessione o il monitor va in pausa",
+                        )
+                        .size(12.0)
+                        .color(t.sub),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if segmented_pills(
+                        ui,
+                        t,
+                        &mut self.edit_cfg.pc_power_sync,
+                        &[(0, "Off"), (1, "StandBy"), (2, "Buio 0%")],
+                    ) {
                         self.sync_pc();
                     }
                 });

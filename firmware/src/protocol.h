@@ -26,6 +26,9 @@ typedef struct {
     int version;
     char host[48];
     double ts;
+    bool has_tz_off;
+    int tz_off;
+    char token[24];
 
     /* CPU */
     float cpu_load;
@@ -139,6 +142,12 @@ typedef struct {
     bool cpu_temp_opt;
     bool has_flip_180;
     bool flip_180;
+    bool has_power_cmd;
+    int  power_cmd; /* 0 = wake, 1 = ambient, 2 = blackout */
+    bool has_lan_token;
+    char lan_token[24];
+    char prev_token[24];
+    char token[24];
 } dp_board_cfg_cmd_t;
 
 bool dp_parse_metrics_json(const char *line, dp_metrics_t *out);

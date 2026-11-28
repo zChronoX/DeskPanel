@@ -26,6 +26,8 @@ pub struct DaemonShared {
     pub discovered: Mutex<Vec<DiscoveredBoard>>,
     pub preview: Mutex<LivePreview>,
     pub pending_board_push: AtomicBool,
+    pub pending_prev_token: Mutex<Option<String>>,
+    pub pending_power_mode: Mutex<Option<String>>,
     pub force_reconnect: AtomicBool,
     pub stop_flag: AtomicBool,
     pub ui_child: Mutex<Option<Child>>,
@@ -41,10 +43,16 @@ impl DaemonShared {
             discovered: Mutex::new(Vec::new()),
             preview: Mutex::new(LivePreview::default()),
             pending_board_push: AtomicBool::new(false),
+            pending_prev_token: Mutex::new(None),
+            pending_power_mode: Mutex::new(None),
             force_reconnect: AtomicBool::new(false),
             stop_flag: AtomicBool::new(false),
             ui_child: Mutex::new(None),
         })
+    }
+
+    pub fn request_power_mode(&self, mode: &str) {
+        *self.pending_power_mode.lock().unwrap() = Some(mode.to_string());
     }
 
     pub fn open_settings_window(&self) {
@@ -103,9 +111,16 @@ fn interval_from_idx(idx: i32) -> f64 {
     }
 }
 
-fn format_board_cfg_cmd(b: &BoardSettings, cpu_temp: bool) -> String {
-    json!({
+fn format_board_cfg_cmd(
+    b: &BoardSettings,
+    cpu_temp: bool,
+    token: &str,
+    prev_token: Option<&str>,
+) -> String {
+    let mut obj = json!({
         "cmd": "set_board_cfg",
+        "token": token,
+        "lan_token": token,
         "theme": b.theme,
         "accent": b.accent,
         "lang": b.lang,
@@ -115,8 +130,11 @@ fn format_board_cfg_cmd(b: &BoardSettings, cpu_temp: bool) -> String {
         "interval_idx": b.interval_idx,
         "cpu_temp": cpu_temp,
         "flip_180": b.flip_180,
-    })
-    .to_string()
+    });
+    if let Some(pt) = prev_token {
+        obj["prev_token"] = json!(pt);
+    }
+    obj.to_string()
 }
 
 pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>> {
@@ -184,21 +202,33 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                             if let Some(new_cfg_val) = req.get("cfg") {
                                 if let Ok(mut new_cfg) = serde_json::from_value::<AgentConfig>(new_cfg_val.clone()) {
                                     new_cfg.normalize();
-                                    let (target_changed, city, cpu_t) = {
+                                    let (target_changed, token_changed, prev_tok, city, cpu_t) = {
                                         let mut cur = sh2.cfg.lock().unwrap();
                                         let t_ch = cur.board_target != new_cfg.board_target
                                             || cur.auto_discover != new_cfg.auto_discover;
+                                        let tok_ch = cur.lan_token != new_cfg.lan_token;
+                                        let p_tok = cur.lan_token.clone();
                                         new_cfg.board = cur.board.clone();
                                         *cur = new_cfg.clone();
                                         save_config(&cur);
-                                        (t_ch, cur.city.clone(), cur.cpu_temp)
+                                        (t_ch, tok_ch, p_tok, cur.city.clone(), cur.cpu_temp)
                                     };
                                     wx2.set_city(&city);
                                     ct2.set_enabled(cpu_t);
+                                    if token_changed {
+                                        *sh2.pending_prev_token.lock().unwrap() = Some(prev_tok);
+                                        sh2.pending_board_push.store(true, Ordering::Relaxed);
+                                    }
                                     if target_changed {
                                         sh2.force_reconnect.store(true, Ordering::Relaxed);
                                     }
                                 }
+                            }
+                            json!({"ok": true})
+                        }
+                        "power_ctl" => {
+                            if let Some(mode) = req.get("mode").and_then(|v| v.as_str()) {
+                                sh2.request_power_mode(mode);
                             }
                             json!({"ok": true})
                         }
@@ -332,14 +362,42 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                     // Se ci sono modifiche alle impostazioni board fatte da PC, inviale subito!
                     if sh.pending_board_push.swap(false, Ordering::Relaxed) {
                         let cur = sh.cfg.lock().unwrap().clone();
-                        let mut cmd_line = format_board_cfg_cmd(&cur.board, cur.cpu_temp);
+                        let prev_tok = sh.pending_prev_token.lock().unwrap().take();
+                        let mut cmd_line = format_board_cfg_cmd(
+                            &cur.board,
+                            cur.cpu_temp,
+                            &cur.lan_token,
+                            prev_tok.as_deref(),
+                        );
                         cmd_line.push('\n');
                         let _ = s.set_nonblocking(false);
                         if s.write_all(cmd_line.as_bytes()).is_err() {
                             io_ok = false;
+                            *sh.pending_prev_token.lock().unwrap() = prev_tok;
                             sh.pending_board_push.store(true, Ordering::Relaxed);
                         }
                         let _ = s.set_nonblocking(true);
+                    }
+
+                    // Eventuali comandi rapidi StandBy / Buio / Sveglia (da Tray o da Win+L / Monitor PC)
+                    if io_ok {
+                        let pmode = sh.pending_power_mode.lock().unwrap().take();
+                        if let Some(mode) = pmode {
+                            let tok = sh.cfg.lock().unwrap().lan_token.clone();
+                            let mut cmd_line = json!({
+                                "cmd": "power_ctl",
+                                "token": tok,
+                                "power_mode": mode,
+                            })
+                            .to_string();
+                            cmd_line.push('\n');
+                            let _ = s.set_nonblocking(false);
+                            if s.write_all(cmd_line.as_bytes()).is_err() {
+                                io_ok = false;
+                                *sh.pending_power_mode.lock().unwrap() = Some(mode);
+                            }
+                            let _ = s.set_nonblocking(true);
+                        }
                     }
 
                     if io_ok {
@@ -407,9 +465,16 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                 }
 
                 let interval_dur = Duration::from_secs_f64(sh.cfg.lock().unwrap().interval.clamp(0.2, 5.0));
-                let elapsed = tick_start.elapsed();
-                if elapsed < interval_dur {
-                    thread::sleep(interval_dur - elapsed);
+                while tick_start.elapsed() < interval_dur {
+                    if sh.stop_flag.load(Ordering::Relaxed)
+                        || sh.force_reconnect.load(Ordering::Relaxed)
+                        || sh.pending_board_push.load(Ordering::Relaxed)
+                        || sh.pending_power_mode.lock().unwrap().is_some()
+                    {
+                        break;
+                    }
+                    let rem = interval_dur.saturating_sub(tick_start.elapsed());
+                    thread::sleep(rem.min(Duration::from_millis(40)));
                 }
             }
 
@@ -432,6 +497,13 @@ fn handle_board_cmd(
     weather: &WeatherWatcher,
     cpu_temp: &PawnIOCpuTempReader,
 ) {
+    let expected_tok = sh.cfg.lock().unwrap().lan_token.clone();
+    if !expected_tok.is_empty() {
+        let rx_tok = cmd.get("token").and_then(|v| v.as_str()).unwrap_or("");
+        if rx_tok != expected_tok {
+            return;
+        }
+    }
     let ctype = cmd.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
     match ctype {
         "media" => {

@@ -23,6 +23,7 @@
 
 #include "net_rx.h"
 #include "lvgl.h"
+#include "settings.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -56,8 +57,18 @@ static void lock_leave(void) { pthread_mutex_unlock(&g_lock); }
 
 static void handle_line(const char *line)
 {
+    const char *req_tok = dp_settings_get()->lan_token;
+
     dp_board_cfg_cmd_t ccmd;
     if (dp_parse_board_cfg_cmd(line, &ccmd)) {
+        if (req_tok[0] != '\0') {
+            bool auth_ok = (strcmp(ccmd.token, req_tok) == 0) ||
+                           (ccmd.has_lan_token && strcmp(ccmd.prev_token, req_tok) == 0);
+            if (!auth_ok) {
+                fprintf(stderr, "[net_rx] comando ignorato: token LAN non valido\n");
+                return;
+            }
+        }
         lock_enter();
         g_cfg_cmd     = ccmd;
         g_has_cfg_cmd = true;
@@ -67,6 +78,9 @@ static void handle_line(const char *line)
 
     dp_metrics_t parsed;
     if (dp_parse_metrics_json(line, &parsed)) {
+        if (req_tok[0] != '\0' && strcmp(parsed.token, req_tok) != 0) {
+            return;
+        }
         lock_enter();
         g_latest = parsed;
         g_has_new = true;

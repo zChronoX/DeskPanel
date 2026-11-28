@@ -55,6 +55,10 @@ pub struct AgentConfig {
     pub auto_discover: bool,
     #[serde(default = "default_target")]
     pub board_target: String,
+    #[serde(default)]
+    pub lan_token: String,
+    #[serde(default = "default_pc_power_sync")]
+    pub pc_power_sync: i32, // 0 = Off, 1 = StandBy attenuato, 2 = Buio totale (0%)
     #[serde(default = "default_city")]
     pub city: String,
     #[serde(default = "default_interval")]
@@ -69,6 +73,9 @@ pub struct AgentConfig {
 
 fn default_true() -> bool {
     true
+}
+fn default_pc_power_sync() -> i32 {
+    1
 }
 fn default_target() -> String {
     format!("127.0.0.1:{}", DEFAULT_BOARD_PORT)
@@ -98,6 +105,8 @@ impl Default for AgentConfig {
         Self {
             auto_discover: true,
             board_target: default_target(),
+            lan_token: String::new(),
+            pc_power_sync: default_pc_power_sync(),
             city: default_city(),
             interval: default_interval(),
             cpu_temp: false,
@@ -109,6 +118,14 @@ impl Default for AgentConfig {
 
 impl AgentConfig {
     pub fn normalize(&mut self) {
+        self.lan_token = self
+            .lan_token
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(22)
+            .collect();
+        self.pc_power_sync = self.pc_power_sync.clamp(0, 2);
         let defs = default_shortcuts();
         self.shortcuts.truncate(8);
         for (i, item) in self.shortcuts.iter_mut().enumerate() {

@@ -1,3 +1,7 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "ui_shell.h"
 #include "assets/icons_data.h"
 #include "net_rx.h"
@@ -9,6 +13,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -188,6 +193,13 @@ typedef struct {
     dp_metrics_t   last_metrics;
     bool           connected;
     uint32_t       start_tick_ms;
+
+    /* Sincronizzazione istantanea ora locale dal PC (senza batteria RTC sulla board) */
+    bool           clock_sync_valid;
+    int64_t        clock_sync_utc;
+    int            clock_sync_tz_off;
+    uint32_t       clock_sync_tick_ms;
+    bool           rtc_kernel_set;
 } shell_ctx_t;
 
 static shell_ctx_t g_sh;
@@ -270,16 +282,17 @@ static lv_obj_t *make_pill_option(lv_obj_t *parent, int32_t x, int32_t y, int32_
     return btn;
 }
 
-/* ==================== Invio Comandi TCP verso agent.py ==================== */
+/* ==================== Invio Comandi TCP verso Agent Rust ==================== */
 
 static void sync_agent_params(void)
 {
     const dp_settings_t *cfg = dp_settings_get();
-    char cmd[320];
+    char cmd[384];
     snprintf(cmd, sizeof(cmd),
-             "{\"cmd\":\"board_state\",\"theme\":%d,\"accent\":%d,\"lang\":%d,"
+             "{\"cmd\":\"board_state\",\"token\":\"%s\",\"theme\":%d,\"accent\":%d,\"lang\":%d,"
              "\"brightness\":%d,\"auto_ambient\":%d,\"warn_temp_c\":%d,"
              "\"interval_idx\":%d,\"interval\":%.1f,\"cpu_temp\":%s,\"flip_180\":%s}",
+             cfg->lan_token,
              cfg->theme_mode, cfg->accent, cfg->lang,
              cfg->brightness, cfg->auto_ambient, cfg->warn_temp_c,
              cfg->interval_idx, dp_settings_interval_sec(cfg->interval_idx),
@@ -290,8 +303,9 @@ static void sync_agent_params(void)
 
 static void send_media_cmd(const char *action)
 {
-    char cmd[128];
-    snprintf(cmd, sizeof(cmd), "{\"cmd\":\"media\",\"action\":\"%s\"}", action);
+    char cmd[160];
+    snprintf(cmd, sizeof(cmd), "{\"cmd\":\"media\",\"token\":\"%s\",\"action\":\"%s\"}",
+             dp_settings_get()->lan_token, action);
     dp_net_send_cmd(cmd);
 }
 
@@ -300,8 +314,9 @@ static void send_audio_vol_cmd(const char *target_id, int vol)
     if (!target_id || !target_id[0]) {
         return;
     }
-    char cmd[128];
-    snprintf(cmd, sizeof(cmd), "{\"cmd\":\"audio\",\"target\":\"%s\",\"vol\":%d}", target_id, vol);
+    char cmd[160];
+    snprintf(cmd, sizeof(cmd), "{\"cmd\":\"audio\",\"token\":\"%s\",\"target\":\"%s\",\"vol\":%d}",
+             dp_settings_get()->lan_token, target_id, vol);
     dp_net_send_cmd(cmd);
 }
 
@@ -310,15 +325,20 @@ static void send_audio_mute_cmd(const char *target_id)
     if (!target_id || !target_id[0]) {
         return;
     }
-    char cmd[128];
-    snprintf(cmd, sizeof(cmd), "{\"cmd\":\"audio\",\"target\":\"%s\",\"toggle_mute\":true}", target_id);
+    char cmd[160];
+    snprintf(cmd, sizeof(cmd),
+             "{\"cmd\":\"audio\",\"token\":\"%s\",\"target\":\"%s\",\"toggle_mute\":true}",
+             dp_settings_get()->lan_token, target_id);
     dp_net_send_cmd(cmd);
 }
 
 static void on_open_web_config_cb(lv_event_t *e)
 {
     (void)e;
-    dp_net_send_cmd("{\"cmd\":\"open_web_config\"}");
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "{\"cmd\":\"open_web_config\",\"token\":\"%s\"}",
+             dp_settings_get()->lan_token);
+    dp_net_send_cmd(cmd);
 }
 
 static void apply_brightness_visual(int pct)
@@ -520,8 +540,9 @@ static void on_shortcut_tile_clicked(lv_event_t *e)
     if (idx < 0 || idx >= DP_SHORTCUT_MAX || !g_sh.sc_ids[idx][0]) {
         return;
     }
-    char cmd[96];
-    snprintf(cmd, sizeof(cmd), "{\"cmd\":\"shortcut\",\"id\":\"%s\"}", g_sh.sc_ids[idx]);
+    char cmd[144];
+    snprintf(cmd, sizeof(cmd), "{\"cmd\":\"shortcut\",\"token\":\"%s\",\"id\":\"%s\"}",
+             dp_settings_get()->lan_token, g_sh.sc_ids[idx]);
     dp_net_send_cmd(cmd);
 }
 
@@ -751,6 +772,7 @@ static void build_music_view(lv_obj_t *parent)
     lv_obj_set_size(g_sh.music_vol_slider, 286, 8);
     lv_slider_set_range(g_sh.music_vol_slider, 0, 100);
     lv_slider_set_value(g_sh.music_vol_slider, 100, LV_ANIM_OFF);
+    lv_obj_remove_flag(g_sh.music_vol_slider, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_sh.music_vol_slider, on_music_vol_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(g_sh.music_vol_slider, on_music_vol_changed, LV_EVENT_RELEASED, NULL);
 }
@@ -926,6 +948,7 @@ static void build_audio_view(lv_obj_t *parent)
         lv_obj_set_pos(sl, 54, 86);
         lv_slider_set_range(sl, 0, 100);
         lv_slider_set_value(sl, (i == 0) ? 100 : 0, LV_ANIM_OFF);
+        lv_obj_remove_flag(sl, LV_OBJ_FLAG_GESTURE_BUBBLE);
         lv_obj_add_event_cb(sl, on_audio_slider_event, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
         lv_obj_add_event_cb(sl, on_audio_slider_event, LV_EVENT_RELEASED, (void *)(intptr_t)i);
         g_sh.audio_sliders[i] = sl;
@@ -1077,6 +1100,7 @@ static void build_settings_view(lv_obj_t *parent)
     lv_obj_set_size(g_sh.set_slider_bright, 332, 8);
     lv_slider_set_range(g_sh.set_slider_bright, 20, 100);
     lv_slider_set_value(g_sh.set_slider_bright, cfg->brightness, LV_ANIM_OFF);
+    lv_obj_remove_flag(g_sh.set_slider_bright, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_sh.set_slider_bright, on_set_bright_cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(g_sh.set_slider_bright, on_set_bright_cb, LV_EVENT_RELEASED, NULL);
 
@@ -1821,17 +1845,19 @@ static void refresh_diagnostics_labels(void)
     }
     lv_label_set_text(g_sh.set_lbl_diag1, b1);
 
+    const char *tok_tag = cfg->lan_token[0] ? " · Token ON" : "";
     if (g_sh.connected && g_sh.last_metrics.host[0]) {
         snprintf(b2, sizeof(b2),
                  (cfg->lang == DP_LANG_EN)
-                     ? "TCP :7777 (%s) · PC Web http://127.0.0.1:8765"
-                     : "TCP :7777 (%s) · Web PC http://127.0.0.1:8765",
-                 g_sh.last_metrics.host);
+                     ? "TCP :7777 (%s) · Rust Agent%s"
+                     : "TCP :7777 (%s) · Agent Rust%s",
+                 g_sh.last_metrics.host, tok_tag);
     } else {
         snprintf(b2, sizeof(b2),
                  (cfg->lang == DP_LANG_EN)
-                     ? "TCP :7777 Waiting for agent · Saved in desk_panel.cfg"
-                     : "TCP :7777 In attesa agent · Salvato in desk_panel.cfg");
+                     ? "TCP/UDP :7777 Waiting · Saved in desk_panel.cfg%s"
+                     : "TCP/UDP :7777 In attesa · desk_panel.cfg%s",
+                 tok_tag);
     }
     lv_label_set_text(g_sh.set_lbl_diag2, b2);
 }
@@ -2072,8 +2098,17 @@ static void refresh_secondary_views_theme(const dp_palette_t *p)
 
 static void update_clocks_now(void)
 {
-    time_t now = time(NULL);
-    struct tm *lt = localtime(&now);
+    struct tm *lt = NULL;
+    time_t adj = 0;
+
+    if (g_sh.clock_sync_valid) {
+        int64_t elapsed_s = (int64_t)(lv_tick_get() - g_sh.clock_sync_tick_ms) / 1000;
+        adj = (time_t)(g_sh.clock_sync_utc + (int64_t)g_sh.clock_sync_tz_off + elapsed_s);
+        lt = gmtime(&adj);
+    } else {
+        time_t now = time(NULL);
+        lt = localtime(&now);
+    }
     if (!lt) {
         return;
     }
@@ -2292,12 +2327,70 @@ static void apply_remote_board_cfg(const dp_board_cfg_cmd_t *c)
     if (c->has_flip_180 && cfg->flip_180 != c->flip_180) {
         dp_settings_apply_rotation(c->flip_180);
     }
+    if (c->has_lan_token) {
+        snprintf(cfg->lan_token, sizeof(cfg->lan_token), "%s", c->lan_token);
+    }
+    if (c->has_power_cmd) {
+        if (c->power_cmd == 0) {
+            /* Wake: risveglia da buio/StandBy e torna alla schermata attiva */
+            g_sh.screen_blackout = false;
+            if (g_sh.active_screen == DP_SCREEN_AMBIENT) {
+                g_sh.auto_entered_ambient = false;
+                dp_ui_shell_show_screen(g_sh.prev_non_ambient);
+            }
+        } else if (c->power_cmd == 1) {
+            /* Ambient StandBy: orologio notturno attenuato */
+            g_sh.screen_blackout = false;
+            if (g_sh.active_screen != DP_SCREEN_AMBIENT) {
+                g_sh.prev_non_ambient = g_sh.active_screen;
+                g_sh.auto_entered_ambient = true;
+                dp_ui_shell_show_screen(DP_SCREEN_AMBIENT);
+            }
+        } else if (c->power_cmd == 2) {
+            /* Blackout totale (0% retroilluminazione) */
+            if (g_sh.active_screen != DP_SCREEN_AMBIENT) {
+                g_sh.prev_non_ambient = g_sh.active_screen;
+                g_sh.auto_entered_ambient = true;
+                dp_ui_shell_show_screen(DP_SCREEN_AMBIENT);
+            }
+            if (g_sh.osd_pill) {
+                lv_obj_add_flag(g_sh.osd_pill, LV_OBJ_FLAG_HIDDEN);
+            }
+            g_sh.screen_blackout = true;
+        }
+    }
 
     dp_settings_save();
     update_effective_brightness();
     refresh_all_i18n();
     apply_current_theme();
     sync_agent_params();
+}
+
+static void sync_pc_clock(const dp_metrics_t *m, uint32_t now_ms)
+{
+    if (!m || m->ts < 1700000000.0) {
+        return;
+    }
+    if (m->has_tz_off) {
+        g_sh.clock_sync_utc     = (int64_t)m->ts;
+        g_sh.clock_sync_tz_off  = m->tz_off;
+        g_sh.clock_sync_tick_ms = now_ms;
+        g_sh.clock_sync_valid   = true;
+    }
+#ifndef _WIN32
+    if (!g_sh.rtc_kernel_set) {
+        time_t cur = time(NULL);
+        time_t pc_utc = (time_t)m->ts;
+        if (labs((long)(cur - pc_utc)) > 10) {
+            struct timespec ts;
+            ts.tv_sec  = pc_utc;
+            ts.tv_nsec = 0;
+            clock_settime(CLOCK_REALTIME, &ts);
+        }
+        g_sh.rtc_kernel_set = true;
+    }
+#endif
 }
 
 static void ui_tick_timer_cb(lv_timer_t *timer)
@@ -2309,8 +2402,6 @@ static void ui_tick_timer_cb(lv_timer_t *timer)
         now_ms >= g_sh.osd_hide_ms) {
         lv_obj_add_flag(g_sh.osd_pill, LV_OBJ_FLAG_HIDDEN);
     }
-
-    update_clocks_now();
 
     dp_board_cfg_cmd_t rcfg;
     if (dp_net_rx_poll_cfg_cmd(&rcfg)) {
@@ -2327,6 +2418,7 @@ static void ui_tick_timer_cb(lv_timer_t *timer)
     }
 
     if (got) {
+        sync_pc_clock(&incoming, now_ms);
         g_sh.last_metrics = incoming;
         g_sh.connected    = conn;
         if (incoming.audio_cnt > 0 && strcmp(incoming.audio_ch[0].id, "master") == 0) {
@@ -2362,6 +2454,70 @@ static void ui_tick_timer_cb(lv_timer_t *timer)
     }
 
     check_auto_ambient();
+    update_clocks_now();
+}
+
+static bool any_slider_pressed(void)
+{
+    if (g_sh.music_vol_slider && lv_obj_has_state(g_sh.music_vol_slider, LV_STATE_PRESSED)) {
+        return true;
+    }
+    if (g_sh.set_slider_bright && lv_obj_has_state(g_sh.set_slider_bright, LV_STATE_PRESSED)) {
+        return true;
+    }
+    for (int i = 0; i < DP_AUDIO_MAX_CH; i++) {
+        if (g_sh.audio_sliders[i] && lv_obj_has_state(g_sh.audio_sliders[i], LV_STATE_PRESSED)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Navigazione touch con swipe orizzontale sinistra/destra tra le schermate */
+static void on_screen_gesture_cb(lv_event_t *e)
+{
+    (void)e;
+    if (dp_ui_shell_wake_if_blackout()) {
+        lv_indev_t *indev = lv_indev_active();
+        if (indev) lv_indev_wait_release(indev);
+        return;
+    }
+    if (any_slider_pressed()) {
+        return;
+    }
+
+    lv_indev_t *indev = lv_indev_active();
+    if (!indev) {
+        return;
+    }
+    lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) {
+        return;
+    }
+
+    if (g_sh.active_screen == DP_SCREEN_AMBIENT) {
+        g_sh.auto_entered_ambient = false;
+        lv_indev_wait_release(indev);
+        dp_ui_shell_show_screen(g_sh.prev_non_ambient);
+        return;
+    }
+
+    if (g_sh.active_screen == DP_SCREEN_DETAIL || g_sh.active_screen == DP_SCREEN_SETTINGS) {
+        if (dir == LV_DIR_RIGHT) {
+            lv_indev_wait_release(indev);
+            dp_ui_shell_show_screen(DP_SCREEN_HOME);
+        }
+        return;
+    }
+
+    /* Ciclo sulle 5 schermate operative principali (Home, Musica, Meteo, Shortcuts, Audio) */
+    int cur = (int)g_sh.active_screen;
+    if (cur >= 0 && cur < 5) {
+        int next = (dir == LV_DIR_LEFT) ? ((cur + 1) % 5) : ((cur + 4) % 5);
+        g_sh.auto_entered_ambient = false;
+        lv_indev_wait_release(indev);
+        dp_ui_shell_show_screen((dp_screen_id_t)next);
+    }
 }
 
 void dp_ui_shell_init(bool start_demo_mode)
@@ -2381,6 +2537,7 @@ void dp_ui_shell_init(bool start_demo_mode)
 
     lv_obj_t *scr = lv_screen_active();
     lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(scr, on_screen_gesture_cb, LV_EVENT_GESTURE, NULL);
 
     g_sh.bg_img = lv_image_create(scr);
     lv_obj_set_pos(g_sh.bg_img, 0, 0);

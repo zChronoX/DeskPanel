@@ -24,6 +24,59 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
+// FFI diretto per notifiche di sessione Windows (Win+L) e stato alimentazione monitor
+#[repr(C)]
+#[derive(Copy, Clone, PartialEq, Eq)]
+struct WinGuid {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+// GUID_CONSOLE_DISPLAY_STATE: {6FE69556-704A-47A0-8F24-C28D936FDA47}
+const GUID_CONSOLE_DISPLAY_STATE: WinGuid = WinGuid {
+    data1: 0x6FE69556,
+    data2: 0x704A,
+    data3: 0x47A0,
+    data4: [0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47],
+};
+
+#[repr(C)]
+struct PowerBroadcastSetting {
+    power_setting: WinGuid,
+    data_length: u32,
+    data: [u8; 4],
+}
+
+#[link(name = "wtsapi32")]
+extern "system" {
+    fn WTSRegisterSessionNotification(hwnd: isize, dw_flags: u32) -> i32;
+    fn WTSUnRegisterSessionNotification(hwnd: isize) -> i32;
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn RegisterPowerSettingNotification(
+        h_recipient: isize,
+        power_setting_guid: *const WinGuid,
+        flags: u32,
+    ) -> isize;
+    fn UnregisterPowerSettingNotification(handle: isize) -> i32;
+}
+
+const NOTIFY_FOR_THIS_SESSION: u32 = 0;
+const DEVICE_NOTIFY_WINDOW_HANDLE: u32 = 0;
+
+const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
+const WTS_SESSION_LOCK: usize = 0x7;
+const WTS_SESSION_UNLOCK: usize = 0x8;
+
+const WM_POWERBROADCAST: u32 = 0x0218;
+const PBT_APMSUSPEND: usize = 0x0004;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
+const PBT_POWERSETTINGCHANGE: usize = 0x8013;
+
 const WM_TRAYICON: u32 = WM_USER + 42;
 
 const IDM_OPEN_SETTINGS: usize = 1001;
@@ -31,6 +84,10 @@ const IDM_DISCOVER_WIFI: usize = 1002;
 const IDM_TOGGLE_PAWNIO: usize = 1003;
 const IDM_TOGGLE_AUTOSTART: usize = 1004;
 const IDM_LAUNCH_SIM: usize = 1005;
+const IDM_BOARD_WAKE: usize = 1010;
+const IDM_BOARD_AMBIENT: usize = 1011;
+const IDM_BOARD_BLACKOUT: usize = 1012;
+const IDM_TOGGLE_DARK_BOARD: usize = 1013;
 const IDM_EXIT: usize = 1099;
 
 static GLOBAL_SHARED: OnceLock<Arc<DaemonShared>> = OnceLock::new();
@@ -74,7 +131,6 @@ unsafe fn build_tray_hicon(connected: bool) -> HICON {
             let fx = x as f32 + 0.5;
             let fy = y as f32 + 0.5;
 
-            // Squircle 28x28 centrato
             let cx = fx.clamp(9.0, 23.0);
             let cy = fy.clamp(9.0, 23.0);
             let dist_sq = (fx - cx).powi(2) + (fy - cy).powi(2);
@@ -96,7 +152,6 @@ unsafe fn build_tray_hicon(connected: bool) -> HICON {
                 }
             }
 
-            // Arco gauge interno
             let adx = fx - 16.0;
             let ady = fy - 16.0;
             let ar = (adx * adx + ady * ady).sqrt();
@@ -107,7 +162,6 @@ unsafe fn build_tray_hicon(connected: bool) -> HICON {
                 a = 255;
             }
 
-            // Pallino stato in basso a destra
             let ddx = fx - 24.5;
             let ddy = fy - 24.5;
             let drad = (ddx * ddx + ddy * ddy).sqrt();
@@ -144,6 +198,18 @@ fn fill_tip(dst: &mut [u16; 128], text: &str) {
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn trigger_pc_sleep_sync(sh: &Arc<DaemonShared>, asleep: bool) {
+    let sync_mode = sh.cfg.lock().unwrap().pc_power_sync;
+    if sync_mode <= 0 {
+        return;
+    }
+    if asleep {
+        sh.request_power_mode(if sync_mode == 2 { "blackout" } else { "ambient" });
+    } else {
+        sh.request_power_mode("wake");
+    }
 }
 
 unsafe fn show_context_menu(hwnd: HWND, sh: &Arc<DaemonShared>) {
@@ -186,7 +252,33 @@ unsafe fn show_context_menu(hwnd: HWND, sh: &Arc<DaemonShared>) {
 
     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
 
-    let cpu_t = sh.cfg.lock().unwrap().cpu_temp;
+    // Controlli rapidi display Board dalla Tray
+    let (cpu_t, dark_board) = {
+        let g = sh.cfg.lock().unwrap();
+        (g.cpu_temp, g.board.theme == 1)
+    };
+    let _ = AppendMenuW(hmenu, MF_STRING, IDM_BOARD_WAKE, w!("Sveglia Display Board"));
+    let _ = AppendMenuW(
+        hmenu,
+        MF_STRING,
+        IDM_BOARD_AMBIENT,
+        w!("Manda in Orologio StandBy"),
+    );
+    let _ = AppendMenuW(
+        hmenu,
+        MF_STRING,
+        IDM_BOARD_BLACKOUT,
+        w!("Spegni Schermo Board (0%)"),
+    );
+    let _ = AppendMenuW(
+        hmenu,
+        MF_STRING | if dark_board { MF_CHECKED } else { MF_UNCHECKED },
+        IDM_TOGGLE_DARK_BOARD,
+        w!("Tema Scuro sulla Board"),
+    );
+
+    let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+
     let _ = AppendMenuW(
         hmenu,
         MF_STRING | if cpu_t { MF_CHECKED } else { MF_UNCHECKED },
@@ -220,6 +312,7 @@ unsafe extern "system" fn tray_wnd_proc(
 ) -> LRESULT {
     static mut CUR_CONN: Option<bool> = None;
     static mut CUR_ICON: HICON = HICON(std::ptr::null_mut());
+    static mut PC_SLEEPING: bool = false;
 
     match msg {
         WM_TRAYICON => {
@@ -232,6 +325,51 @@ unsafe extern "system" fn tray_wnd_proc(
                 }
             }
             LRESULT(0)
+        }
+        WM_WTSSESSION_CHANGE => {
+            if let Some(sh) = GLOBAL_SHARED.get() {
+                if wparam.0 == WTS_SESSION_LOCK {
+                    PC_SLEEPING = true;
+                    trigger_pc_sleep_sync(sh, true);
+                } else if wparam.0 == WTS_SESSION_UNLOCK {
+                    PC_SLEEPING = false;
+                    trigger_pc_sleep_sync(sh, false);
+                }
+            }
+            LRESULT(0)
+        }
+        WM_POWERBROADCAST => {
+            if let Some(sh) = GLOBAL_SHARED.get() {
+                match wparam.0 {
+                    PBT_APMSUSPEND => {
+                        PC_SLEEPING = true;
+                        trigger_pc_sleep_sync(sh, true);
+                    }
+                    PBT_APMRESUMEAUTOMATIC => {
+                        if PC_SLEEPING {
+                            PC_SLEEPING = false;
+                            trigger_pc_sleep_sync(sh, false);
+                        }
+                    }
+                    PBT_POWERSETTINGCHANGE if lparam.0 != 0 => {
+                        let pbs = &*(lparam.0 as *const PowerBroadcastSetting);
+                        if pbs.power_setting == GUID_CONSOLE_DISPLAY_STATE && pbs.data_length >= 4 {
+                            let state = u32::from_le_bytes(pbs.data);
+                            if state == 0 {
+                                // 0 = Display PC spento
+                                PC_SLEEPING = true;
+                                trigger_pc_sleep_sync(sh, true);
+                            } else if state == 1 && PC_SLEEPING {
+                                // 1 = Display PC riacceso
+                                PC_SLEEPING = false;
+                                trigger_pc_sleep_sync(sh, false);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            LRESULT(1)
         }
         WM_COMMAND => {
             let id = wparam.0 & 0xFFFF;
@@ -248,6 +386,19 @@ unsafe extern "system" fn tray_wnd_proc(
                                 .current_dir(sim.parent().unwrap_or(&sim))
                                 .spawn();
                         }
+                    }
+                    IDM_BOARD_WAKE => sh.request_power_mode("wake"),
+                    IDM_BOARD_AMBIENT => sh.request_power_mode("ambient"),
+                    IDM_BOARD_BLACKOUT => sh.request_power_mode("blackout"),
+                    IDM_TOGGLE_DARK_BOARD => {
+                        let mut cfg = sh.cfg.lock().unwrap().clone();
+                        cfg.board.theme = if cfg.board.theme == 1 { 0 } else { 1 };
+                        save_config(&cfg);
+                        let _ = ipc_request(&json!({
+                            "op": "push_board_cfg",
+                            "board": cfg.board,
+                            "cpu_temp": cfg.cpu_temp
+                        }));
                     }
                     IDM_TOGGLE_PAWNIO => {
                         let mut cfg = sh.cfg.lock().unwrap().clone();
@@ -346,6 +497,14 @@ pub fn run_win32_tray_loop(shared: Arc<DaemonShared>) {
             return;
         };
 
+        // Registra notifiche native di blocco sessione (Win+L) e accensione/spegnimento monitor
+        let _ = WTSRegisterSessionNotification(hwnd.0 as isize, NOTIFY_FOR_THIS_SESSION);
+        let h_pwr = RegisterPowerSettingNotification(
+            hwnd.0 as isize,
+            &GUID_CONSOLE_DISPLAY_STATE,
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        );
+
         let init_icon = build_tray_hicon(false);
         let mut nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -366,6 +525,10 @@ pub fn run_win32_tray_loop(shared: Arc<DaemonShared>) {
             DispatchMessageW(&msg);
         }
 
+        if h_pwr != 0 {
+            let _ = UnregisterPowerSettingNotification(h_pwr);
+        }
+        let _ = WTSUnRegisterSessionNotification(hwnd.0 as isize);
         let _ = KillTimer(hwnd, 1);
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
         if !init_icon.0.is_null() {

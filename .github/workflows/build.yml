@@ -1,0 +1,125 @@
+name: Build Firmware & Windows Suite
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  firmware-arm-mp157:
+    name: Firmware ARM Cortex-A7 (Static Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository + LVGL submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install ARM hard-float toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf cmake ninja-build
+
+      - name: Cross-compile static ARM binary (2x Cortex-A7 + NEON)
+        run: |
+          cmake -S firmware -B firmware/build-arm -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mp157.cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DDESK_PANEL_STATIC=ON
+          cmake --build firmware/build-arm --parallel
+          arm-linux-gnueabihf-strip -s firmware/build-arm/desk_panel
+          file firmware/build-arm/desk_panel
+
+      - name: Upload ARM firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desk-panel-mp157-arm-linux
+          path: |
+            firmware/build-arm/desk_panel
+            firmware/scripts/*
+
+  windows-suite:
+    name: Windows Rust Agent, Simulator & Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository + LVGL submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Enable MinGW-w64 toolchain in PATH
+        shell: pwsh
+        run: |
+          if (Test-Path "C:\msys64\mingw64\bin") {
+            "C:\msys64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          } elseif (Test-Path "C:\mingw64\bin") {
+            "C:\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Install Rust GNU toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Build Win32 Simulator (C11 + LVGL v9.2)
+        shell: pwsh
+        run: |
+          cmake -S firmware -B firmware/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          cmake --build firmware/build --parallel
+
+      - name: Build Optional PawnIO CPU Helper (.NET 8)
+        shell: pwsh
+        run: |
+          dotnet build "pc-agent/pawnio-helper/cpu_temp_helper.csproj" -c Release --nologo
+
+      - name: Build Native Rust Agent & Liquid Glass UI
+        shell: pwsh
+        run: |
+          cargo build --release --target x86_64-pc-windows-gnu --manifest-path "pc-agent/Cargo.toml"
+          New-Item -ItemType Directory -Force -Path "pc-agent/target/release" | Out-Null
+          Copy-Item "pc-agent/target/x86_64-pc-windows-gnu/release/desk_panel_agent.exe" "pc-agent/target/release/desk_panel_agent.exe" -Force
+
+      - name: Package Windows Installer (Inno Setup 6)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          & $iscc "installer/desk_panel.iss"
+
+      - name: Upload Windows Installer & Simulator artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desk-panel-windows-installer
+          path: |
+            installer/DeskPanel_Setup.exe
+            firmware/build/desk_panel.exe
+
+  release:
+    name: Publish GitHub Release
+    needs: [firmware-arm-mp157, windows-suite]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Create GitHub Release with binaries
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/desk-panel-windows-installer/DeskPanel_Setup.exe
+            release-assets/desk-panel-windows-installer/desk_panel.exe
+            release-assets/desk-panel-mp157-arm-linux/desk_panel

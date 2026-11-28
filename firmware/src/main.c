@@ -335,6 +335,9 @@ int main(int argc, char **argv)
             cfg->theme_mode = DP_THEME_LIGHT;
         } else if (strcmp(argv[i], "--flip") == 0) {
             cfg->flip_180 = !cfg->flip_180;
+        } else if (strcmp(argv[i], "--reset-token") == 0) {
+            cfg->lan_token[0] = '\0';
+            dp_settings_save();
         } else if (strcmp(argv[i], "--accent") == 0 && i + 1 < argc) {
             cfg->accent = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {

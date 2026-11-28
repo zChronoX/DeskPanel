@@ -69,14 +69,24 @@
     #define LV_DRAW_SW_SUPPORT_A8           1
     #define LV_DRAW_SW_SUPPORT_I1           0
 
-    #define LV_DRAW_SW_DRAW_UNIT_CNT        1
+    #ifdef _WIN32
+        #define LV_DRAW_SW_DRAW_UNIT_CNT        1
+        #define LV_USE_DRAW_SW_ASM              LV_DRAW_SW_ASM_NONE
+    #else
+        /* STM32MP157F: rendering parallelo sui 2x Cortex-A7 + blending SIMD NEON */
+        #define LV_DRAW_SW_DRAW_UNIT_CNT        2
+        #ifdef __ARM_NEON
+            #define LV_USE_DRAW_SW_ASM          LV_DRAW_SW_ASM_NEON
+        #else
+            #define LV_USE_DRAW_SW_ASM          LV_DRAW_SW_ASM_NONE
+        #endif
+    #endif
     #define LV_DRAW_SW_COMPLEX              1
     #if LV_DRAW_SW_COMPLEX == 1
         /* Cache ombre (radius 22 + shadow 30 = 52 <= 64 -> ~4 KB RAM, zero ricalcolo per frame) */
         #define LV_DRAW_SW_SHADOW_CACHE_SIZE    64
         #define LV_DRAW_SW_CIRCLE_CACHE_SIZE    8
     #endif
-    #define LV_USE_DRAW_SW_ASM              LV_DRAW_SW_ASM_NONE
     #define LV_USE_DRAW_SW_COMPLEX_GRADIENTS 0
 #endif
 

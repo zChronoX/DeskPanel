@@ -32,6 +32,7 @@ static void set_defaults(void)
     g_cfg.cpu_temp_opt = false;
     g_cfg.city_idx     = 0;
     g_cfg.flip_180     = false;
+    g_cfg.lan_token[0] = '\0';
 }
 
 void dp_settings_init(void)
@@ -49,7 +50,12 @@ void dp_settings_init(void)
         if (!eq) continue;
         *eq = '\0';
         const char *k = line;
-        int val = atoi(eq + 1);
+        char *raw_v = eq + 1;
+        size_t vlen = strlen(raw_v);
+        while (vlen > 0 && (raw_v[vlen - 1] == '\n' || raw_v[vlen - 1] == '\r')) {
+            raw_v[--vlen] = '\0';
+        }
+        int val = atoi(raw_v);
 
         if (strcmp(k, "theme") == 0 && (val == 0 || val == 1)) g_cfg.theme_mode = val;
         else if (strcmp(k, "accent") == 0 && val >= 0 && val < DP_ACCENT_COUNT) g_cfg.accent = val;
@@ -61,6 +67,9 @@ void dp_settings_init(void)
         else if (strcmp(k, "cpu_temp_opt") == 0) g_cfg.cpu_temp_opt = (val != 0);
         else if (strcmp(k, "city_idx") == 0 && val >= 0 && val < DP_CITY_PRESET_COUNT) g_cfg.city_idx = val;
         else if (strcmp(k, "flip_180") == 0) g_cfg.flip_180 = (val != 0);
+        else if (strcmp(k, "lan_token") == 0) {
+            snprintf(g_cfg.lan_token, sizeof(g_cfg.lan_token), "%s", raw_v);
+        }
     }
     fclose(fp);
 }
@@ -86,6 +95,7 @@ void dp_settings_save(void)
     fprintf(fp, "cpu_temp_opt=%d\n", g_cfg.cpu_temp_opt ? 1 : 0);
     fprintf(fp, "city_idx=%d\n", g_cfg.city_idx);
     fprintf(fp, "flip_180=%d\n", g_cfg.flip_180 ? 1 : 0);
+    fprintf(fp, "lan_token=%s\n", g_cfg.lan_token);
     fclose(fp);
 }
 
@@ -123,6 +133,14 @@ void dp_settings_apply_hw_backlight(int pct)
 #ifndef _WIN32
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
+
+    if (pct > 0) {
+        FILE *ffb = fopen("/sys/class/graphics/fb0/blank", "w");
+        if (ffb) {
+            fprintf(ffb, "0\n");
+            fclose(ffb);
+        }
+    }
 
     DIR *dir = opendir("/sys/class/backlight");
     if (!dir) {

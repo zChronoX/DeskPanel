@@ -31,6 +31,49 @@ extern "system" {
     fn LockWorkStation() -> i32;
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+struct WinSystemTime {
+    year: u16,
+    month: u16,
+    day_of_week: u16,
+    day: u16,
+    hour: u16,
+    minute: u16,
+    second: u16,
+    milliseconds: u16,
+}
+
+#[repr(C)]
+struct WinTimeZoneInformation {
+    bias: i32,
+    standard_name: [u16; 32],
+    standard_date: WinSystemTime,
+    standard_bias: i32,
+    daylight_name: [u16; 32],
+    daylight_date: WinSystemTime,
+    daylight_bias: i32,
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetTimeZoneInformation(lp_time_zone_information: *mut WinTimeZoneInformation) -> u32;
+}
+
+/// Restituisce l'offset del fuso orario locale del PC rispetto a UTC in secondi (inclusa ora legale)
+fn local_utc_offset_seconds() -> i32 {
+    unsafe {
+        let mut tzi: WinTimeZoneInformation = std::mem::zeroed();
+        let rc = GetTimeZoneInformation(&mut tzi);
+        let total_bias_min = match rc {
+            1 => tzi.bias + tzi.standard_bias, // TIME_ZONE_ID_STANDARD
+            2 => tzi.bias + tzi.daylight_bias, // TIME_ZONE_ID_DAYLIGHT
+            _ => tzi.bias,
+        };
+        -total_bias_min * 60
+    }
+}
+
 // ------------------------------- Latenza Rete (Ping RTT ogni 3s)
 pub struct PingWatcher {
     state: Arc<Mutex<(Option<i32>, bool)>>,
@@ -489,6 +532,9 @@ pub struct MetricsPacket {
     pub v: i32,
     pub host: String,
     pub ts: f64,
+    pub tz_off: i32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub token: String,
     pub cpu: CpuSection,
     pub ram: RamSection,
     pub gpu: Option<GpuMetrics>,
@@ -644,6 +690,8 @@ impl Sampler {
             v: 1,
             host: self.host.clone(),
             ts,
+            tz_off: local_utc_offset_seconds(),
+            token: cfg.lan_token.clone(),
             cpu: CpuSection {
                 load: cpu_load,
                 freq_mhz,

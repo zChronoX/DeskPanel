@@ -285,6 +285,8 @@ bool dp_parse_metrics_json(const char *line, dp_metrics_t *out)
     }
     read_string_field(start, end, "host", m.host, sizeof(m.host));
     read_double_field(start, end, "ts", &m.ts);
+    m.has_tz_off = read_int_field(start, end, "tz_off", &m.tz_off);
+    read_string_field(start, end, "token", m.token, sizeof(m.token));
 
     const char *s0 = NULL;
     const char *s1 = NULL;
@@ -449,7 +451,7 @@ bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out)
 
     char cmd_name[32];
     if (!read_string_field(start, end, "cmd", cmd_name, sizeof(cmd_name)) ||
-        strcmp(cmd_name, "set_board_cfg") != 0) {
+        (strcmp(cmd_name, "set_board_cfg") != 0 && strcmp(cmd_name, "power_ctl") != 0)) {
         return false;
     }
 
@@ -457,6 +459,29 @@ bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out)
     memset(&c, 0, sizeof(c));
     int v = 0;
     bool b = false;
+
+    read_string_field(start, end, "token", c.token, sizeof(c.token));
+    read_string_field(start, end, "prev_token", c.prev_token, sizeof(c.prev_token));
+    if (read_string_field(start, end, "lan_token", c.lan_token, sizeof(c.lan_token))) {
+        c.has_lan_token = true;
+    }
+
+    char pmode[24];
+    if (read_string_field(start, end, "power_mode", pmode, sizeof(pmode))) {
+        if (strcmp(pmode, "wake") == 0) {
+            c.has_power_cmd = true;
+            c.power_cmd = 0;
+        } else if (strcmp(pmode, "ambient") == 0) {
+            c.has_power_cmd = true;
+            c.power_cmd = 1;
+        } else if (strcmp(pmode, "blackout") == 0) {
+            c.has_power_cmd = true;
+            c.power_cmd = 2;
+        }
+    } else if (read_int_field(start, end, "power_cmd", &v) && v >= 0 && v <= 2) {
+        c.has_power_cmd = true;
+        c.power_cmd = v;
+    }
 
     if (read_int_field(start, end, "theme", &v) && (v == 0 || v == 1)) {
         c.has_theme = true;

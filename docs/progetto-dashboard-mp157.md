@@ -1,7 +1,7 @@
 # Progetto: Dashboard prestazioni PC su STM32MP157F-DK2
 
 > Documento di lavoro del progetto: raccoglie le decisioni prese, le specifiche, le procedure già provate e lo stato attuale.
-> Ultimo aggiornamento: 27 novembre 2026.
+> Ultimo aggiornamento: 28 novembre 2026.
 >
 > **Come leggerlo**
 > - Sezione **0**: decisioni prese (la fonte di verità: se qualcosa nelle sezioni successive la contraddice, vale la 0).
@@ -469,7 +469,7 @@ Differenze dalla bozza della sezione 5.1: aggiunti `host` (per distinguere fisso
 
 ---
 
-## 14. Stato attuale e prossimi passi (27/11/2026)
+## 14. Stato attuale e prossimi passi (28/11/2026)
 
 **Fatto**
 - [x] Decisioni di progetto (sezione 0) e layout approvato (sezione 11)
@@ -477,8 +477,13 @@ Differenze dalla bozza della sezione 5.1: aggiunti `host` (per distinguere fisso
 - [x] Verificato che la SD originale parte e che lo slot funziona
 - [x] Agent Python v0 provato e verificato sul fisso Windows 11 (`.venv`, Python 3.13.17): CPU, RAM, rete, disco I/O e NVML sulla RTX 2070 funzionanti
 - [x] Controllati i driver sul fisso: PawnIO `2.2.0.0` presente nel DriverStore (`SERVICE_DEMAND_START`, soli amministratori); WinRing0 vecchio presente ma non usato
-- [x] **Riorganizzazione professionale per GitHub + README**:
-  - Struttura modulare pulita: `firmware/` (codice C11 + submodule `lib/lvgl` + binario ARM statico in `firmware/dist/desk_panel`), `pc-agent/` (servizio e UI desktop in Rust + `pawnio-helper/`), `installer/` (`DeskPanel_Setup.exe`), `scripts/` (`build-all.ps1`, `run-simulator.ps1`, `deploy-board.ps1`), `assets/` (logo SVG e preview UI), `README.md`, `LICENSE` (MIT) e `.gitignore` (esclude `Starter Package/`, `.venv/` e artefatti di build).
+- [x] **Riorganizzazione professionale per GitHub (`zChronoX/DeskPanel`) + CI/CD GitHub Actions**:
+  - Struttura modulare pulita (`firmware/`, `pc-agent/`, `installer/`, `scripts/`, `assets/`, `docs/`), `README.md`, `LICENSE` (MIT), `.gitignore`, `.gitattributes` e workflow `.github/workflows/build.yml` (compilazione automatica ARM Linux + Windows Installer + pubblicazione automatica nelle *GitHub Releases* su tag `v*`).
+- [x] **Ottimizzazioni v1.1 Firmware Embedded + UX Smart Windows (senza microSD)**:
+  - **Dual-Core Cortex-A7 + SIMD NEON** in LVGL (`LV_DRAW_SW_DRAW_UNIT_CNT = 2`, `LV_DRAW_SW_ASM_NEON`) + disattivazione console blanking kernel 6.18 in `run_board.sh` / `desk-panel.service`.
+  - **Sincronizzazione istantanea ora locale dal PC** (`ts` + `tz_off` + `clock_settime` automatico su Linux, zero dipendenza da batteria tampone RTC o NTP lento).
+  - **Swipe Orizzontale Touch** tra le schermate principali con blocco automatico durante il trascinamento degli slider volume/luminosità.
+  - **Sincronizzazione StandBy / Buio `0%` col Monitor PC e `Win+L`** (`WM_WTSSESSION_CHANGE` + `GUID_CONSOLE_DISPLAY_STATE`), menu rapido avanzato nella **System Tray** e **codice di sicurezza LAN opzionale** bidirezionale (`PC ↔ Board`).
 - [x] **Agent Windows nativo in Rust (`pc-agent/` → `desk_panel_agent.exe`) + Pannello Desktop *Liquid Glass* + Installer `DeskPanel_Setup.exe`**:
   - Sostituisce il prototipo Python e la pagina web con un **singolo eseguibile nativo Rust** (`x86_64-pc-windows-gnu`, stile software GPU Holder Z-X6): in background gira come puro processo Win32 nella System Tray (~8 MB RAM, 0% GPU) e su doppio clic (o dal pulsante `"App PC"` sulla board) avvia il **pannello desktop nativo in stile *Liquid Glass*** (`pc-agent/src/ui/`: barra laterale a 5 sezioni con icone vettoriali custom, font **Inter** Regular/Medium/SemiBold, KPI card con sparkline in tempo reale, zero emoji, rilascio totale della memoria grafica alla chiusura).
   - **Auto-Discovery UDP sulla rete locale (Powerline Ethernet ↔ Wi-Fi 2.4 GHz)** su porta `:7777`: rileva automaticamente l'IP della STM32MP157F-DK2 in Wi-Fi senza configurare IP fissi, e sincronizza in tempo reale tutte le impostazioni PC ↔ Board (`set_board_cfg` / `board_state`).

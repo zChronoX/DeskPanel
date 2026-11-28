@@ -3,6 +3,7 @@
 
   <br />
 
+  [![CI Build](https://img.shields.io/github/actions/workflow/status/zChronoX/DeskPanel/build.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=Build)](https://github.com/zChronoX/DeskPanel/actions)
   [![Hardware](https://img.shields.io/badge/Target-STM32MP157F--DK2-0A6CF0?style=flat-square&logo=stmicroelectronics&logoColor=white)](https://www.st.com/en/evaluation-tools/stm32mp157f-dk2.html)
   [![Firmware](https://img.shields.io/badge/Firmware-C11%20%C2%B7%20LVGL%20v9.2-1E293B?style=flat-square&logo=c&logoColor=white)](firmware/)
   [![PC Agent](https://img.shields.io/badge/Windows%20Agent-Rust%20Native-D97714?style=flat-square&logo=rust&logoColor=white)](pc-agent/)
@@ -51,12 +52,13 @@ L'interfaccia adotta un linguaggio visivo **Liquid Glass** progettato specificam
   - **Audio Deck CoreAudio**: mixer multi-canale verticale per **Master** e singole applicazioni Windows (`Chrome`, `Spotify`, `Discord`, ecc.) con controllo volume e *Mute* bidirezionale.
   - **Meteo Open-Meteo**: condizioni attuali e previsioni a 5 giorni per qualsiasi città del mondo.
   - **Shortcuts Touch (8 Azioni)**: griglia `4×2` personalizzabile da PC per aprire siti web su Chrome, lanciare applicazioni o eseguire azioni di sistema (*Muto Master*, *Screenshot*, *Blocca PC*).
-  - **Orologio StandBy & Controllo Hardware DK2**: attenuazione automatica della retroilluminazione MIPI-DSI in StandBy e supporto ai pulsanti fisici **`USER1`** (*Muto istantaneo con notifica OSD*) e **`USER2`** (*StandBy → Buio totale `0%` backlight*).
+  - **Orologio StandBy, Swipe Touch & Controllo Hardware DK2**: navigazione touch con **swipe orizzontale** tra le schermate, sincronizzazione istantanea dell'ora locale dal PC (senza batteria RTC), attenuazione automatica della retroilluminazione MIPI-DSI e supporto ai pulsanti fisici **`USER1`** (*Muto istantaneo con notifica OSD*) e **`USER2`** (*StandBy → Buio totale `0%` backlight*).
 - **Servizio Windows Nativo in Rust (`desk_panel_agent.exe`)**:
-  - Architettura a doppio livello: in background gira come puro processo Win32 nella **System Tray** (`0%` GPU, nessuna finestra allocata); cliccando sull'icona nella Tray (o sul pulsante *App PC* sulla board) si apre il pannello nativo *Liquid Glass* che rilascia l'intera memoria grafica appena chiuso.
+  - Architettura a doppio livello: in background gira come puro processo Win32 nella **System Tray** (`0%` GPU, menu contestuale rapido per *StandBy/Buio*, *Tema* e *PawnIO*); cliccando sull'icona nella Tray (o sul pulsante *App PC* sulla board) si apre il pannello nativo *Liquid Glass* che rilascia l'intera memoria grafica appena chiuso.
+  - **Sincronizzazione Automatica con Monitor PC & `Win+L`**: attenua in *Orologio StandBy* (o spegne a `0%`) il display della board non appena blocchi la sessione di Windows o il monitor del PC entra in sospensione, risvegliandolo all'istante al tuo ritorno.
   - **Compatibilità Anti-Cheat (FACEIT / Vanguard)**: la lettura della temperatura CPU tramite *LibreHardwareMonitor + PawnIO* è **strettamente opzionale e spenta di default** (nessun processo helper né handle al driver aperto finché non viene attivata dall'utente).
-- **Wi-Fi a Cavo Singolo & Auto-Discovery UDP (`:7777`)**:
-  - Sulla scrivania basta **un solo cavo USB-C** (alimentazione `CN6`): l'agent sul PC (anche se collegato in Ethernet / Powerline) individua automaticamente l'IP della board in Wi-Fi tramite broadcast UDP e sincronizza in tempo reale tutte le impostazioni (`PC ↔ Board`).
+- **Wi-Fi a Cavo Singolo, Auto-Discovery UDP (`:7777`) & Token LAN Opzionale**:
+  - Sulla scrivania basta **un solo cavo USB-C** (alimentazione `CN6`): l'agent sul PC (anche se collegato in Ethernet / Powerline) individua automaticamente l'IP della board in Wi-Fi tramite broadcast UDP, sincronizza in `< 40 ms` tutte le impostazioni (`PC ↔ Board`) e supporta un **codice di sicurezza LAN opzionale** per reti condivise.
 
 ---
 
@@ -159,8 +161,8 @@ flowchart LR
 ### Clone e Build Completa
 
 ```powershell
-git clone --recurse-submodules https://github.com/<tuo-username>/desk-panel-mp157.git
-cd desk-panel-mp157
+git clone --recurse-submodules https://github.com/zChronoX/DeskPanel.git
+cd DeskPanel
 
 # Compila Simulatore Win32, Helper PawnIO, Agent Rust e Installer DeskPanel_Setup.exe
 # (aggiungi -BuildArm per ricompilare anche firmware/dist/desk_panel via WSL)
@@ -173,6 +175,7 @@ cd desk-panel-mp157
 
 | Input sulla Board / Simulatore | Azione |
 | :--- | :--- |
+| **Swipe Orizzontale Sinistra / Destra** | Scorre tra le schermate principali (o torna alla Home da *Dettaglio* / *Impostazioni*) |
 | **Tap su card CPU / GPU** *(tasti `C` / `G`)* | Apre la vista **Dettaglio ultimi 60 secondi** |
 | **Tap su `⚙`** *(tasto `S`)* | Apre/chiude le **Impostazioni** sulla board |
 | **Pulsante fisico `USER1`** *(tasto `M`)* | Attiva/disattiva il **Muto Audio Master** con notifica OSD |

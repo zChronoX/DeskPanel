@@ -41,6 +41,7 @@ typedef struct {
     bool cpu_temp_opt;  /* PawnIO ON/OFF */
     int  city_idx;      /* Indice citta' predefinita (0 = Catania) */
     bool flip_180;      /* Ruota di 180° l'orientamento orizzontale sulla MP157 (90° vs 270°) */
+    char lan_token[24]; /* Token opzionale di sicurezza LAN (vuoto = accesso libero sulla rete di casa) */
 } dp_settings_t;
 
 void dp_settings_init(void);
