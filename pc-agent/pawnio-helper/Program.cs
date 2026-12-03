@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net;
@@ -7,7 +8,7 @@ using LibreHardwareMonitor.Hardware;
 
 /*
  * Helper leggero per temperatura CPU tramite LibreHardwareMonitor + PawnIO.
- * Viene avviato da agent.py SOLO quando l'utente abilita il toggle PawnIO
+ * Viene avviato dall'agent Rust SOLO quando l'utente abilita il toggle PawnIO
  * e si chiude immediatamente quando riceve "quit" o quando viene spento il toggle,
  * rilasciando il driver PawnIO (computer.Close()).
  */
@@ -29,10 +30,27 @@ internal static class Program
         public void VisitParameter(IParameter parameter) { }
     }
 
+    /*
+     * Priorita' del sensore: 0 = temperatura del processore intero (AMD "Core (Tctl/Tdie)",
+     * Intel "CPU Package"), 1 = altri sensori "CPU"/"Core Max", 2 = qualsiasi altra temperatura CPU.
+     * Prima si fermava al primo sensore con "CPU" nel nome, che su Intel puo' essere un singolo core.
+     */
+    private static int SensorRank(string nm)
+    {
+        if (nm.Contains("Tctl", StringComparison.OrdinalIgnoreCase) ||
+            nm.Contains("Package", StringComparison.OrdinalIgnoreCase))
+            return 0;
+        if (nm.Contains("Core Max", StringComparison.OrdinalIgnoreCase) ||
+            nm.Contains("CPU", StringComparison.OrdinalIgnoreCase))
+            return 1;
+        return 2;
+    }
+
     private static float? ReadCpuTemp(Computer comp, CpuVisitor visitor)
     {
         comp.Accept(visitor);
-        float? fallback = null;
+        float? best = null;
+        int bestRank = int.MaxValue;
         foreach (var hw in comp.Hardware)
         {
             if (hw.HardwareType != HardwareType.Cpu) continue;
@@ -41,28 +59,61 @@ internal static class Program
                 if (s.SensorType != SensorType.Temperature || !s.Value.HasValue) continue;
                 float v = s.Value.Value;
                 if (v <= 0f || v >= 130f) continue;
-                string nm = s.Name ?? "";
-                if (nm.Contains("Tctl", StringComparison.OrdinalIgnoreCase) ||
-                    nm.Contains("Package", StringComparison.OrdinalIgnoreCase) ||
-                    nm.Contains("Core (Tctl/Tdie)", StringComparison.OrdinalIgnoreCase) ||
-                    nm.Contains("CPU", StringComparison.OrdinalIgnoreCase))
+                int rank = SensorRank(s.Name ?? "");
+                if (rank < bestRank)
                 {
-                    return v;
+                    best = v;
+                    bestRank = rank;
+                    if (rank == 0) return best;
                 }
-                fallback ??= v;
             }
         }
-        return fallback;
+        return best;
+    }
+
+    /* Chiude l'helper (e rilascia PawnIO) se l'agent che l'ha avviato non e' piu' in esecuzione */
+    private static void StartParentWatchdog(int parentPid, Computer computer)
+    {
+        var t = new Thread(() =>
+        {
+            while (true)
+            {
+                Thread.Sleep(2000);
+                bool alive;
+                try
+                {
+                    using var p = Process.GetProcessById(parentPid);
+                    try { alive = !p.HasExited; }
+                    catch { alive = true; } // permessi insufficienti per interrogarlo: lo consideriamo vivo
+                }
+                catch (ArgumentException)
+                {
+                    alive = false; // nessun processo con quel PID: l'agent e' terminato
+                }
+                catch
+                {
+                    alive = true;
+                }
+                if (!alive)
+                {
+                    try { computer.Close(); } catch { }
+                    Environment.Exit(0);
+                }
+            }
+        }) { IsBackground = true };
+        t.Start();
     }
 
     public static int Main(string[] args)
     {
         int port = 8767;
+        int parentPid = 0;
         bool once = false;
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--once") once = true;
             else if (args[i] == "--port" && i + 1 < args.Length && int.TryParse(args[i + 1], out int p)) port = p;
+            else if (args[i] == "--parent-pid" && i + 1 < args.Length && int.TryParse(args[i + 1], out int pp)) parentPid = pp;
         }
 
         var computer = new Computer { IsCpuEnabled = true };
@@ -78,6 +129,11 @@ internal static class Program
                     ? t.Value.ToString("0.0", CultureInfo.InvariantCulture)
                     : "null");
                 return t.HasValue ? 0 : 2;
+            }
+
+            if (parentPid > 0)
+            {
+                StartParentWatchdog(parentPid, computer);
             }
 
             using var listener = new TcpListener(IPAddress.Loopback, port);

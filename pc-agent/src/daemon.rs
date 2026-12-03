@@ -349,13 +349,16 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
 
                 // Gestione connessione TCP + Auto-Discovery Wi-Fi/LAN
                 if sock.is_none() && Instant::now() >= next_conn_try {
+                    // Se la ricerca non trova nulla si prova l'ultimo indirizzo che ha funzionato
                     let mut candidate = cfg_snap.board_target.clone();
+                    let mut from_discovery = false;
 
                     if cfg_snap.auto_discover && last_discover.elapsed() >= Duration::from_secs(3) {
                         last_discover = Instant::now();
-                        let found = discover_boards_on_lan(DEFAULT_BOARD_PORT, 240);
+                        let found = discover_boards_on_lan(DEFAULT_BOARD_PORT, 400);
                         if let Some(best) = found.first() {
                             candidate = format!("{}:{}", best.ip, best.port);
+                            from_discovery = true;
                         }
                         *sh.discovered.lock().unwrap() = found;
                     }
@@ -366,6 +369,12 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                             let _ = s.set_write_timeout(Some(Duration::from_millis(1500)));
                             let _ = s.set_nonblocking(true);
                             media.request_art_resend();
+                            // Ricorda la board trovata dalla ricerca: e' il ripiego se la prossima ricerca fallisce
+                            if from_discovery && cfg_snap.board_target != candidate {
+                                let mut g = sh.cfg.lock().unwrap();
+                                g.board_target = candidate.clone();
+                                save_config(&g);
+                            }
                             *sh.active_target.lock().unwrap() = candidate;
                             sh.connected.store(true, Ordering::Relaxed);
                             rx_buf.clear();

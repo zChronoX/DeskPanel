@@ -28,6 +28,10 @@ DHCP=ipv4
 RouteMetric=20
 EOF
 
+# Chiude un eventuale wpa_supplicant avviato a mano (es. durante il primo setup da console)
+killall wpa_supplicant 2>/dev/null || true
+sleep 1
+
 systemctl enable wpa_supplicant@wlan0.service
 systemctl restart wpa_supplicant@wlan0.service
 systemctl restart systemd-networkd

@@ -8,6 +8,7 @@
     typedef SOCKET sock_t;
     #define INVALID_SOCK INVALID_SOCKET
     #define close_sock(s) closesocket(s)
+    #define DP_SEND_FLAGS 0
 #else
     #include <arpa/inet.h>
     #include <errno.h>
@@ -15,11 +16,21 @@
     #include <pthread.h>
     #include <sys/select.h>
     #include <sys/socket.h>
+    #include <time.h>
     #include <unistd.h>
     typedef int sock_t;
     #define INVALID_SOCK (-1)
     #define close_sock(s) close(s)
+    /* Niente SIGPIPE se l'agent ha appena chiuso la connessione */
+    #define DP_SEND_FLAGS MSG_NOSIGNAL
 #endif
+
+/*
+ * Se l'agent non manda nulla per questo tempo la connessione e' considerata morta
+ * (PC in sospensione, Wi-Fi caduto, cavo staccato: casi in cui non arriva nessuna chiusura TCP).
+ * L'agent manda almeno un pacchetto ogni 2 s anche con l'intervallo piu' lento.
+ */
+#define DP_RX_STALE_MS 8000u
 
 #include "net_rx.h"
 #include "lvgl.h"
@@ -40,6 +51,18 @@ static dp_board_cfg_cmd_t g_cfg_cmd;
 static bool               g_has_cfg_cmd = false;
 static bool               g_client_connected = false;
 static bool               g_just_connected = false;
+static uint32_t           g_last_rx_ms = 0;
+
+static uint32_t rx_now_ms(void)
+{
+#ifdef _WIN32
+    return (uint32_t)GetTickCount();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u);
+#endif
+}
 
 #ifdef _WIN32
 static CRITICAL_SECTION g_lock;
@@ -154,6 +177,23 @@ static void rx_loop(void)
         tv.tv_usec = 200 * 1000;
 
         int ready = select((int)(max_fd + 1), &rfds, NULL, NULL, &tv);
+
+        /* Connessione "fantasma": nessun dato da troppo tempo -> la chiudiamo, l'agent si ricollega */
+        if (client != INVALID_SOCK && (uint32_t)(rx_now_ms() - g_last_rx_ms) > DP_RX_STALE_MS) {
+            lock_enter();
+            if (g_client_sock == client) {
+                close_sock(g_client_sock);
+                g_client_sock = INVALID_SOCK;
+                g_client_connected = false;
+            }
+            lock_leave();
+            client = INVALID_SOCK;
+            line_len = 0;
+            fprintf(stderr, "[net_rx] nessun dato dall'agent da %u s: connessione chiusa\n",
+                    (unsigned)(DP_RX_STALE_MS / 1000u));
+            continue;
+        }
+
         if (ready <= 0) {
             continue;
         }
@@ -167,6 +207,14 @@ static void rx_loop(void)
             socklen_t clen = (socklen_t)sizeof(caddr);
             sock_t incoming = accept(g_listen_sock, (struct sockaddr *)&caddr, &clen);
             if (incoming != INVALID_SOCK) {
+                /* Una send() verso un PC che non legge piu' non deve bloccare l'interfaccia */
+#ifdef _WIN32
+                DWORD snd_to = 300;
+                setsockopt(incoming, SOL_SOCKET, SO_SNDTIMEO, (const char *)&snd_to, sizeof(snd_to));
+#else
+                struct timeval snd_to = {0, 300 * 1000};
+                setsockopt(incoming, SOL_SOCKET, SO_SNDTIMEO, &snd_to, sizeof(snd_to));
+#endif
                 lock_enter();
                 if (g_client_sock != INVALID_SOCK) {
                     close_sock(g_client_sock);
@@ -174,6 +222,7 @@ static void rx_loop(void)
                 g_client_sock = incoming;
                 g_client_connected = true;
                 g_just_connected = true;
+                g_last_rx_ms = rx_now_ms();
                 client = incoming;
                 lock_leave();
                 line_len = 0;
@@ -195,6 +244,7 @@ static void rx_loop(void)
                 line_len = 0;
                 fprintf(stderr, "[net_rx] agent disconnesso\n");
             } else {
+                g_last_rx_ms = rx_now_ms();
                 for (int i = 0; i < n; i++) {
                     char c = tmp[i];
                     if (c == '\n') {
@@ -384,7 +434,7 @@ bool dp_net_send_cmd(const char *json_cmd)
     bool ok = false;
     lock_enter();
     if (g_client_sock != INVALID_SOCK && g_client_connected) {
-        int sent = send(g_client_sock, buf, n, 0);
+        int sent = send(g_client_sock, buf, n, DP_SEND_FLAGS);
         ok = (sent == n);
     }
     lock_leave();

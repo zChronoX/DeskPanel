@@ -2,11 +2,14 @@
  * Desk Panel MP157 — Applicazione LVGL v9 (800x480 orizzontale)
  *
  * - Su Windows: backend nativo Win32 (simulatore 800x480).
- * - Su Linux (STM32MP157F-DK2): backend fbdev (/dev/fb0, 480x800 nativo ruotato
- *   automaticamente a 800x480 in 90° o 270°) + auto-rilevamento e calibrazione
- *   del touch capacitivo su /dev/input/eventX.
+ * - Su Linux (STM32MP157F-DK2): backend DRM/KMS (/dev/dri/card0) o, se presente, fbdev
+ *   (/dev/fb0); pannello 480x800 nativo ruotato a 800x480 (90° o 270°) + auto-rilevamento
+ *   e calibrazione del touch capacitivo su /dev/input/eventX.
  */
 #include "lvgl.h"
+#ifndef _WIN32
+#include "drm_disp.h"
+#endif
 #include "net_rx.h"
 #include "settings.h"
 #include "ui_shell.h"
@@ -23,6 +26,7 @@
     #include <errno.h>
     #include <fcntl.h>
     #include <linux/input.h>
+    #include <signal.h>
     #include <sys/ioctl.h>
     #include <time.h>
     #include <unistd.h>
@@ -117,6 +121,19 @@ typedef struct {
 } mp157_touch_t;
 
 static mp157_touch_t g_touch = {.fd = -1};
+
+/*
+ * Attesa che cede davvero la CPU. Senza questa callback lv_delay_ms() aspetta girando a vuoto
+ * (il driver fbdev di LVGL 9.2 imposta il tick ma non la funzione di attesa) e tiene un core al 100%.
+ */
+static void linux_delay_ms(uint32_t ms)
+{
+    struct timespec ts;
+    ts.tv_sec  = (time_t)(ms / 1000u);
+    ts.tv_nsec = (long)(ms % 1000u) * 1000000L;
+    while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {
+    }
+}
 
 static void linux_apply_rotation(bool flip_180)
 {
@@ -318,6 +335,10 @@ static void init_linux_buttons(void)
 
 int main(int argc, char **argv)
 {
+#ifndef _WIN32
+    /* Una send() verso un agent appena disconnesso non deve uccidere il processo (SIGPIPE) */
+    signal(SIGPIPE, SIG_IGN);
+#endif
     dp_settings_init();
     dp_settings_t *cfg = dp_settings_get();
 
@@ -391,18 +412,41 @@ int main(int argc, char **argv)
     }
     lv_unlock();
 #else
-    const char *fbdev = getenv("LV_LINUX_FBDEV_DEVICE");
-    if (!fbdev) {
-        fbdev = "/dev/fb0";
+    /*
+     * Backend video: DRM/KMS (/dev/dri/card0) e' quello giusto per OpenSTLinux recente, dove /dev/fb0
+     * non esiste (CONFIG_DRM_FBDEV_EMULATION spento). Se DRM non e' disponibile si prova fbdev.
+     * Forzare fbdev: DESK_PANEL_BACKEND=fbdev. Scegliere la scheda DRM: LV_LINUX_DRM_CARD=/dev/dri/cardN
+     */
+    lv_display_t *disp = NULL;
+    const char *backend = getenv("DESK_PANEL_BACKEND");
+    if (!backend || strcmp(backend, "fbdev") != 0) {
+        disp = dp_drm_display_create(getenv("LV_LINUX_DRM_CARD"));
+        if (disp) {
+            fprintf(stderr, "[video] backend DRM/KMS\n");
+        }
     }
-    lv_display_t *disp = lv_linux_fbdev_create();
-    lv_linux_fbdev_set_file(disp, fbdev);
+    if (!disp) {
+        const char *fbdev = getenv("LV_LINUX_FBDEV_DEVICE");
+        if (!fbdev) {
+            fbdev = "/dev/fb0";
+        }
+        if (access(fbdev, R_OK | W_OK) == 0) {
+            disp = lv_linux_fbdev_create();
+            lv_linux_fbdev_set_file(disp, fbdev);
+            fprintf(stderr, "[video] backend fbdev %s\n", fbdev);
+        }
+    }
+    if (!disp) {
+        fprintf(stderr, "[video] nessuno schermo utilizzabile (ne' DRM ne' /dev/fb0): esco\n");
+        return 1;
+    }
+    lv_delay_set_cb(linux_delay_ms);
     lv_display_set_dpi(disp, LV_DPI_DEF);
 
     g_linux_disp = disp;
     g_phys_w = lv_display_get_horizontal_resolution(disp);
     g_phys_h = lv_display_get_vertical_resolution(disp);
-    fprintf(stderr, "[fbdev] pannello fisico %dx%d -> rotazione orizzontale 800x480 attiva\n",
+    fprintf(stderr, "[video] pannello fisico %dx%d -> rotazione orizzontale 800x480 attiva\n",
             (int)g_phys_w, (int)g_phys_h);
 
     dp_settings_set_rotation_cb(linux_apply_rotation);

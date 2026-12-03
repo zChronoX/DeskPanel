@@ -75,7 +75,7 @@ flowchart LR
     end
 
     subgraph BOARD["STM32MP157F-DK2 (Wi-Fi 2.4 GHz)"]
-        NET["Server TCP + UDP Discovery\n(Porta 7777)"] <--> LVGL["Firmware C11 + LVGL v9.2\n(800×480 fbdev + Touch + GPIO)"]
+        NET["Server TCP + UDP Discovery\n(Porta 7777)"] <--> LVGL["Firmware C11 + LVGL v9.2\n(800×480 DRM/KMS + Touch + GPIO)"]
     end
 
     AGENT <== "TCP :7777 (JSON Stream + Sync)\nUDP :7777 (Auto-Discovery)" ==> NET
@@ -181,6 +181,15 @@ cd DeskPanel
 | **Pulsante fisico `USER1`** *(tasto `M`)* | Attiva/disattiva il **Muto Audio Master** con notifica OSD |
 | **Pulsante fisico `USER2`** *(tasto `B`)* | 1° tocco: **Orologio StandBy attenuato** · 2° tocco: **Buio totale (`0%`)** |
 | **Tasto `T` / `D`** *(solo Simulatore)* | Alterna tema Chiaro/Scuro (`T`) o modalità Demo (`D`) |
+
+---
+
+## To Do / To Test
+
+Idee approvate da provare, non ancora in sviluppo (piano completo in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md), sezioni 8 e 9):
+
+- [ ] **Riepilogo della partita** *(To Test)*: quando chiudi un gioco, la board mostra per qualche secondo FPS medi, 1% low, temperature massime e durata della sessione.
+- [ ] **Luminosità piena in gioco** *(To Test)*: durante la schermata Gaming la board ignora la modalità notte e torna a piena luminosità.
 
 ---
 

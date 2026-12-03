@@ -21,10 +21,11 @@ use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Ioctl::IOCTL_DISK_PERFORMANCE;
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
-use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
 #[link(name = "user32")]
 extern "system" {
@@ -230,42 +231,41 @@ impl PawnIOCpuTempReader {
         };
         g.launch_attempted = true;
 
+        // L'avvio (con l'eventuale richiesta UAC) gira in un thread a parte: il thread che manda
+        // i dati alla board non resta mai fermo ad aspettare la conferma dell'utente.
+        // Le letture successive si collegano da sole appena l'helper e' in ascolto.
+        thread::spawn(move || Self::launch_helper(helper_exe));
+        false
+    }
+
+    fn launch_helper(helper_exe: PathBuf) {
+        // L'helper riceve il PID dell'agent e si chiude da solo se l'agent termina,
+        // cosi' non resta attivo come amministratore con PawnIO aperto.
+        let args = format!("--port {} --parent-pid {}", PAWNIO_PORT, std::process::id());
+        let work_dir = helper_exe.parent().unwrap_or(Path::new(".")).to_path_buf();
+
         let is_admin = unsafe { IsUserAnAdmin().as_bool() };
         if is_admin {
             let _ = Command::new(&helper_exe)
-                .args(["--port", &PAWNIO_PORT.to_string()])
-                .current_dir(helper_exe.parent().unwrap_or(Path::new(".")))
+                .args(args.split_whitespace())
+                .current_dir(&work_dir)
                 .spawn();
-        } else {
-            unsafe {
-                let exe_w = to_wide(&helper_exe.to_string_lossy());
-                let args_w = to_wide(&format!("--port {}", PAWNIO_PORT));
-                let dir_w = to_wide(&helper_exe.parent().unwrap_or(Path::new(".")).to_string_lossy());
-                let rc = ShellExecuteW(
-                    None,
-                    w!("runas"),
-                    PCWSTR(exe_w.as_ptr()),
-                    PCWSTR(args_w.as_ptr()),
-                    PCWSTR(dir_w.as_ptr()),
-                    SW_HIDE,
-                );
-                if (rc.0 as isize) <= 32 {
-                    g.enabled = false;
-                    return false;
-                }
-            }
+            return;
         }
-
-        for _ in 0..12 {
-            thread::sleep(Duration::from_millis(200));
-            if let Ok(s) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
-                let _ = s.set_read_timeout(Some(Duration::from_millis(900)));
-                let _ = s.set_write_timeout(Some(Duration::from_millis(900)));
-                g.stream = Some(s);
-                return true;
-            }
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let exe_w = to_wide(&helper_exe.to_string_lossy());
+            let args_w = to_wide(&args);
+            let dir_w = to_wide(&work_dir.to_string_lossy());
+            let _ = ShellExecuteW(
+                None,
+                w!("runas"),
+                PCWSTR(exe_w.as_ptr()),
+                PCWSTR(args_w.as_ptr()),
+                PCWSTR(dir_w.as_ptr()),
+                SW_HIDE,
+            );
         }
-        false
     }
 
     pub fn read(&self) -> Option<f32> {
@@ -353,29 +353,55 @@ fn read_disk_io_bytes() -> Option<(u64, u64)> {
 }
 
 // ------------------------------- Auto-Discovery LAN / Wi-Fi (UDP Broadcast)
-pub fn discover_boards_on_lan(port: u16, timeout_ms: u64) -> Vec<DiscoveredBoard> {
-    let Ok(sock) = UdpSocket::bind("0.0.0.0:0") else {
-        return Vec::new();
-    };
-    let _ = sock.set_broadcast(true);
-    let _ = sock.set_read_timeout(Some(Duration::from_millis(timeout_ms.max(120))));
 
-    let mut broadcast_addrs = BTreeSet::new();
-    broadcast_addrs.insert(SocketAddr::from((Ipv4Addr::BROADCAST, port)));
-    broadcast_addrs.insert(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
-
-    // Calcola anche il broadcast specifico della sottorete Ethernet/Powerline del PC (es. 192.168.1.255)
-    if let Ok(probe) = UdpSocket::bind("0.0.0.0:0") {
-        if probe.connect("1.1.1.1:80").is_ok() {
-            if let Ok(SocketAddr::V4(local)) = probe.local_addr() {
-                let o = local.ip().octets();
-                broadcast_addrs.insert(SocketAddr::from((Ipv4Addr::new(o[0], o[1], o[2], 255), port)));
+/// Reti IPv4 di tutte le schede di rete attive: (indirizzo locale, indirizzo di broadcast).
+/// Serve sui PC con piu' schede (Ethernet + Wi-Fi, VPN, adattatori virtuali): prima il broadcast
+/// partiva solo dalla scheda della strada verso internet e poteva non raggiungere la rete della board.
+fn local_ipv4_networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
+    let nets = Networks::new_with_refreshed_list();
+    let mut out: Vec<(Ipv4Addr, Ipv4Addr)> = Vec::new();
+    for (_name, data) in &nets {
+        for n in data.ip_networks() {
+            let IpAddr::V4(addr) = n.addr else { continue };
+            if addr.is_loopback() || addr.is_link_local() || addr.is_unspecified() {
+                continue;
+            }
+            let prefix = u32::from(n.prefix.min(32));
+            if prefix == 0 || prefix >= 31 {
+                continue; // nessun broadcast su /31, /32 (es. VPN punto-punto)
+            }
+            let mask: u32 = u32::MAX << (32 - prefix);
+            let bcast = Ipv4Addr::from(u32::from(addr) | !mask);
+            if !out.iter().any(|(a, _)| *a == addr) {
+                out.push((addr, bcast));
             }
         }
     }
+    out
+}
 
-    for dst in &broadcast_addrs {
-        let _ = sock.send_to(b"DESKPANEL_DISCOVER_V1", dst);
+pub fn discover_boards_on_lan(port: u16, timeout_ms: u64) -> Vec<DiscoveredBoard> {
+    const PROBE: &[u8] = b"DESKPANEL_DISCOVER_V1";
+
+    // Un socket per ogni scheda di rete (cosi' il broadcast esce da tutte), piu' uno generico
+    // per il broadcast globale e per il simulatore sullo stesso PC.
+    let mut socks: Vec<UdpSocket> = Vec::new();
+    for (addr, bcast) in local_ipv4_networks() {
+        if let Ok(s) = UdpSocket::bind(SocketAddr::from((addr, 0))) {
+            let _ = s.set_broadcast(true);
+            let _ = s.send_to(PROBE, SocketAddr::from((bcast, port)));
+            let _ = s.send_to(PROBE, SocketAddr::from((Ipv4Addr::BROADCAST, port)));
+            socks.push(s);
+        }
+    }
+    if let Ok(s) = UdpSocket::bind("0.0.0.0:0") {
+        let _ = s.set_broadcast(true);
+        let _ = s.send_to(PROBE, SocketAddr::from((Ipv4Addr::BROADCAST, port)));
+        let _ = s.send_to(PROBE, SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
+        socks.push(s);
+    }
+    for s in &socks {
+        let _ = s.set_nonblocking(true);
     }
 
     let mut found = Vec::new();
@@ -383,29 +409,32 @@ pub fn discover_boards_on_lan(port: u16, timeout_ms: u64) -> Vec<DiscoveredBoard
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(150));
 
     while Instant::now() < deadline {
-        let mut buf = [0u8; 512];
-        match sock.recv_from(&mut buf) {
-            Ok((n, src)) => {
+        let mut got_any = false;
+        for s in &socks {
+            let mut buf = [0u8; 512];
+            while let Ok((n, src)) = s.recv_from(&mut buf) {
+                got_any = true;
                 let txt = String::from_utf8_lossy(&buf[..n]);
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(txt.trim()) {
-                    if val.get("discover").and_then(|v| v.as_str()) == Some("desk_panel_mp157") {
-                        let ip = match src.ip() {
-                            IpAddr::V4(v4) => v4.to_string(),
-                            IpAddr::V6(v6) => v6.to_string(),
-                        };
-                        if seen_ips.insert(ip.clone()) {
-                            let host = val
-                                .get("host")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or("stm32mp157")
-                                .to_string();
-                            let p = val.get("port").and_then(|v| v.as_u64()).unwrap_or(port as u64) as u16;
-                            found.push(DiscoveredBoard { ip, port: p, host });
-                        }
-                    }
+                let Ok(val) = serde_json::from_str::<serde_json::Value>(txt.trim()) else {
+                    continue;
+                };
+                if val.get("discover").and_then(|v| v.as_str()) != Some("desk_panel_mp157") {
+                    continue;
+                }
+                let ip = src.ip().to_string();
+                if seen_ips.insert(ip.clone()) {
+                    let host = val
+                        .get("host")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("stm32mp157")
+                        .to_string();
+                    let p = val.get("port").and_then(|v| v.as_u64()).unwrap_or(port as u64) as u16;
+                    found.push(DiscoveredBoard { ip, port: p, host });
                 }
             }
-            Err(_) => break,
+        }
+        if !got_any {
+            thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -442,7 +471,7 @@ pub fn open_url_preferred(url: &str) {
     }
     unsafe {
         let u = to_wide(url);
-        let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_HIDE);
+        let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_SHOWNORMAL);
     }
 }
 
@@ -467,11 +496,11 @@ pub fn execute_shortcut(
             "play_pause" => media.send_action("play_pause"),
             "screenclip" => unsafe {
                 let u = to_wide("ms-screenclip:");
-                let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_HIDE);
+                let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_SHOWNORMAL);
             },
             "sound_win" => unsafe {
                 let u = to_wide("ms-settings:apps-volume");
-                let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_HIDE);
+                let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_SHOWNORMAL);
             },
             "lock_pc" => unsafe {
                 let _ = LockWorkStation();
@@ -483,7 +512,7 @@ pub fn execute_shortcut(
         },
         "app" => unsafe {
             let u = to_wide(target);
-            let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_HIDE);
+            let _ = ShellExecuteW(None, w!("open"), PCWSTR(u.as_ptr()), None, None, SW_SHOWNORMAL);
         },
         _ => {}
     }

@@ -32,7 +32,7 @@ $sim = Start-Process -FilePath $SimExe -WorkingDirectory $RepoRoot -NoNewWindow 
 Start-Sleep -Milliseconds 350
 Write-Host "[Desk Panel] Avvio Agent nativo Rust in System Tray..." -ForegroundColor Green
 if ($OpenSettings) {
-    Start-Process -FilePath $AgentExe -WorkingDirectory $RepoRoot | Out-Null
+    Start-Process -FilePath $AgentExe -WorkingDirectory $RepoRoot -ArgumentList @("--settings") | Out-Null
 } else {
     Start-Process -FilePath $AgentExe -WorkingDirectory $RepoRoot -ArgumentList @("--autostart") | Out-Null
     Write-Host "[Desk Panel] Clicca sull'icona nella System Tray per aprire il pannello Liquid Glass Desktop!" -ForegroundColor Yellow

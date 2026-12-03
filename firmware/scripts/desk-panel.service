@@ -1,6 +1,8 @@
 [Unit]
 Description=Desk Panel MP157 Liquid Glass Dashboard
-After=network.target systemd-user-sessions.service
+# Parte dopo Weston (se e' ancora abilitato) cosi' run_board.sh lo ferma e non se lo ritrova dopo.
+# deploy-board.ps1 -InstallService disabilita comunque Weston all'avvio.
+After=network.target systemd-user-sessions.service weston-graphical-session.service weston.service
 
 [Service]
 Type=simple
