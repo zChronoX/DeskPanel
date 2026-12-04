@@ -1,3 +1,9 @@
+#ifndef _WIN32
+    #ifndef _DEFAULT_SOURCE
+        #define _DEFAULT_SOURCE /* getifaddrs() */
+    #endif
+#endif
+
 #ifdef _WIN32
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
@@ -12,6 +18,7 @@
 #else
     #include <arpa/inet.h>
     #include <errno.h>
+    #include <ifaddrs.h>
     #include <netinet/in.h>
     #include <pthread.h>
     #include <sys/select.h>
@@ -39,6 +46,7 @@
 
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 
 /* Letto dal thread di rete e scritto da start/stop: atomico per evitare una data race */
@@ -58,6 +66,7 @@ static uint32_t           g_last_rx_ms = 0;
 /* Copia del token LAN usata dal thread di rete: il thread UI la aggiorna con dp_net_rx_set_token() */
 static char               g_req_token[24] = "";
 static char               g_local_ip[40] = "0.0.0.0";
+static char               g_local_iface[16] = "";
 
 static uint32_t rx_now_ms(void)
 {
@@ -83,6 +92,28 @@ static void lock_init(void) {}
 static void lock_enter(void) { pthread_mutex_lock(&g_lock); }
 static void lock_leave(void) { pthread_mutex_unlock(&g_lock); }
 #endif
+
+/* Nome dell'interfaccia (wlan0, eth0, usb0...) che ha l'indirizzo locale della connessione. */
+static void lookup_iface_for_ip(uint32_t addr_be, char *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+#ifndef _WIN32
+    struct ifaddrs *list = NULL;
+    if (getifaddrs(&list) != 0) return;
+    for (struct ifaddrs *it = list; it; it = it->ifa_next) {
+        if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET || !it->ifa_name) continue;
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)(const void *)it->ifa_addr;
+        if (sin->sin_addr.s_addr == addr_be) {
+            snprintf(out, cap, "%s", it->ifa_name);
+            break;
+        }
+    }
+    freeifaddrs(list);
+#else
+    (void)addr_be;
+#endif
+}
 
 static void handle_line(const char *line)
 {
@@ -241,6 +272,7 @@ static void rx_loop(void)
                 socklen_t llen = (socklen_t)sizeof(laddr);
                 if (getsockname(incoming, (struct sockaddr *)&laddr, &llen) == 0) {
                     snprintf(g_local_ip, sizeof(g_local_ip), "%s", inet_ntoa(laddr.sin_addr));
+                    lookup_iface_for_ip(laddr.sin_addr.s_addr, g_local_iface, sizeof(g_local_iface));
                 }
                 lock_leave();
                 line_len = 0;
@@ -473,15 +505,21 @@ bool dp_net_send_cmd(const char *json_cmd)
 
 void dp_net_rx_get_local_endpoint(char *ip_out, size_t ip_cap, char *iface_out, size_t iface_cap)
 {
+    char ip[sizeof(g_local_ip)];
+    char iface[sizeof(g_local_iface)];
     lock_enter();
-    if (ip_out && ip_cap > 0) {
-        snprintf(ip_out, ip_cap, "%s", g_local_ip);
-    }
+    memcpy(ip, g_local_ip, sizeof(ip));
+    memcpy(iface, g_local_iface, sizeof(iface));
     lock_leave();
+    if (ip_out && ip_cap > 0) {
+        snprintf(ip_out, ip_cap, "%s", ip);
+    }
     if (iface_out && iface_cap > 0) {
-        if (strncmp(g_local_ip, "192.168.7.", 10) == 0) {
+        if (iface[0] != '\0') {
+            snprintf(iface_out, iface_cap, "%s", iface);
+        } else if (strncmp(ip, "192.168.7.", 10) == 0) {
             snprintf(iface_out, iface_cap, "usb0");
-        } else if (strcmp(g_local_ip, "127.0.0.1") == 0) {
+        } else if (strcmp(ip, "127.0.0.1") == 0) {
             snprintf(iface_out, iface_cap, "loopback");
         } else {
             snprintf(iface_out, iface_cap, "wlan0");

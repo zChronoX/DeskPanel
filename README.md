@@ -58,11 +58,11 @@ L'interfaccia adotta un linguaggio visivo **Liquid Glass** progettato specificam
   - **Modalità Notte, Orologio Ambient & Tasti Fisici DK2**: fascia oraria programmata (`23:00 -> 07:00`), tema **Automatico** (`Chiaro`/`Scuro` al cambio giorno/notte), attenuazione backlight MIPI-DSI, **`USER1`** configurabile (*Muto Master* o *Muto Microfono* con OSD) e **`USER2`** (*StandBy → Buio `0%`*).
 - **Servizio Windows Nativo in Rust (`desk_panel_agent.exe` `v1.2.0`)**:
   - Architettura a doppio livello: in background gira come puro processo Win32 nella **System Tray** (`0%` GPU); cliccando sull'icona (o *App PC* sulla board) si apre la nuova interfaccia desktop a **8 pagine** (`Panoramica`, `Board`, `Aspetto`, `Schermo`, `Meteo`, `Azioni`, `Gaming`, `Sistema`) in stile *Liquid Glass* + *Material 3* con **Google Sans Flex**.
-  - **Pagina Board & Aggiornamento Firmware via LAN (`:7777`)**: diagnostica live della STM32MP157F-DK2 (`CPU`, `SoC °C`, `RAM`, `uptime`, `Wi-Fi dBm`), pulsanti *Riavvia pannello* / *Riavvia board* e invio **OTA verificato SHA-256** del binario `desk_panel` incluso nell'app.
+  - **Pagina Board & Aggiornamento Firmware via LAN (`:7777`)**: diagnostica live della STM32MP157F-DK2 (`CPU`, `SoC °C`, `RAM`, `uptime`, `Wi-Fi dBm`), pulsanti *Riavvia pannello* / *Riavvia board* e invio **OTA verificato SHA-256** del binario `desk_panel` incluso nell'app (richiede il **codice di sicurezza LAN**, pagina *Sistema*).
   - **Sincronizzazione Automatica con Monitor PC & `Win+L`**: allinea lo schermo della board al blocco di Windows o alla sospensione del monitor.
   - **Compatibilità Anti-Cheat & Attività Pianificata senza UAC ripetuti**: l'helper opzionale *LibreHardwareMonitor + PawnIO* è **spento di default**; alla prima attivazione crea una sola volta tramite UAC l'attività pianificata protetta `DeskPanel CPU Temp` (eseguibile poi senza prompt UAC).
-- **Wi-Fi a Cavo Singolo, Auto-Discovery UDP (`:7777`) & Token LAN Opzionale**:
-  - Sulla scrivania basta **un solo cavo USB-C** (`CN6`): discovery UDP raggruppato per host con fallback Wi-Fi ↔ USB (`CN7`), sincronizzazione `< 40 ms` e **codice di sicurezza LAN opzionale**.
+- **Wi-Fi a Cavo Singolo, Auto-Discovery UDP (`:7777`) & Codice di Sicurezza LAN**:
+  - Sulla scrivania basta **un solo cavo USB-C** (`CN6`): discovery UDP raggruppato per host con fallback Wi-Fi ↔ USB (`CN7`), sincronizzazione `< 40 ms` e **codice di sicurezza LAN** (facoltativo per i dati, obbligatorio per aggiornare il firmware via rete).
 
 ---
 
@@ -91,6 +91,9 @@ flowchart LR
 
 ```text
 ├── assets/                     # Banner SVG e screenshot dell'interfaccia
+├── buildroot/                  # Albero Buildroot minimale STM32MP157F-DK2 (zero logo ST, avvio rapido)
+│   ├── board/stm32mp157f-dk2/  # Frammenti U-Boot/Linux, overlay init.d/Wi-Fi e post-build.sh
+│   └── configs/                # Defconfig desk_panel_stm32mp157f_dk2_defconfig (Linux 6.6 + Bootlin)
 ├── docs/
 │   └── progetto-dashboard-mp157.md  # Documento completo di design, hardware e note tecniche
 ├── firmware/                   # Applicazione C11 + LVGL v9.2 (STM32MP157F-DK2 + Simulatore Win32)
@@ -137,20 +140,26 @@ flowchart LR
 
 ### 2. Lato Scheda STM32MP157F-DK2 (Primo Avvio e Wi-Fi)
 
+Puoi scegliere tra due sistemi operativi compatibili sulla microSD personale (la microSD originale ST non va mai toccata):
+
+#### Opzione A — Immagine Buildroot minimale inclusa *(Consigliata: ~28 MB compressi, zero loghi U-Boot/kernel, avvio rapido)*
+1. Imposta gli switch `SW1` sul retro su `OFF / OFF`, collega `CN6` (alimentazione) e `CN7` (dati al PC) e flasha `buildroot\dist\flashlayout\flash.tsv` *(Binaries path = `...\buildroot\dist\flashlayout`)* con **STM32CubeProgrammer** (o genera da zero in WSL con `.\scripts\build-buildroot.ps1`).
+2. Riporta `SW1` su `ON / ON` e riavvia: `desk_panel` parte automaticamente subito dopo `eudev` senza Weston né splash ST.
+3. Dalla console seriale (`CN11`), imposta una sola volta il Wi-Fi 2.4 GHz:
+   ```sh
+   /home/root/desk_panel/setup_wifi.sh "NOME_WIFI_2.4GHZ" "PASSWORD_WIFI"
+   ```
+
+#### Opzione B — OpenSTLinux Starter Package ST
 1. **Scrittura OpenSTLinux sulla microSD** (es. *SanDisk microSDHC 32 GB UHS-I*):
-   - Imposta gli switch `SW1` sul retro su `OFF / OFF`, collega `CN6` (alimentazione) e `CN7` (dati al PC) e scrivi il layout `.tsv` dello *Starter Package* ST tramite **STM32CubeProgrammer** (procedura dettagliata in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md)).
-   - Riporta `SW1` su `ON / ON` e riavvia la board.
+   - Imposta `SW1` su `OFF / OFF`, collega `CN6` + `CN7` e scrivi il layout `.tsv` dello *Starter Package* ST tramite **STM32CubeProgrammer** (procedura dettagliata in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md)), poi riporta `SW1` su `ON / ON`.
 2. **Deploy del Firmware, Avvio Automatico e Rimozione Splash ST (opzionale)**:
-   Dal PC Windows, invia il binario statico ARM (`firmware/dist/desk_panel`), attiva il servizio all'avvio e nascondi in modo reversibile lo splash ST con un solo comando:
+   Dal PC Windows, invia il binario statico ARM (`firmware/dist/desk_panel`), attiva il servizio all'avvio e nascondi in modo reversibile lo splash ST con un solo comando *(supportato su entrambe le immagini)*:
    ```powershell
    .\scripts\deploy-board.ps1 <IP_BOARD> -InstallService -HideStSplash -StartNow
    ```
 3. **Configurazione Wi-Fi 2.4 GHz (Modalità 1 solo cavo)**:
-   Dalla console seriale (`CN11`) o via SSH, esegui lo script incluso:
-   ```sh
-   /home/root/desk_panel/setup_wifi.sh "NOME_WIFI_2.4GHZ" "PASSWORD_WIFI"
-   ```
-   Da questo momento puoi scollegare Ethernet e cavi dati: lasciando solo l'alimentazione su `CN6`, l'agent Rust sul PC rileverà automaticamente la board sulla rete locale via **UDP Auto-Discovery (`:7777`)**.
+   Dalla console seriale (`CN11`) o via SSH, esegui `/home/root/desk_panel/setup_wifi.sh "NOME_WIFI_2.4GHZ" "PASSWORD_WIFI"`. Lasciando poi solo l'alimentazione su `CN6`, l'agent Rust sul PC rileverà automaticamente la board sulla rete locale via **UDP Auto-Discovery (`:7777`)**.
 
 ---
 
@@ -193,7 +202,6 @@ cd DeskPanel
 
 Idee e ottimizzazioni future raccolte in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md) (sezioni 8 e 9):
 
-- [ ] **Immagine Buildroot minima (Lotto F)** *(post-release)*: boot rapido su seconda microSD senza logo U-Boot/kernel ST, conservando intatta OpenSTLinux.
 - [ ] **Ottimizzazione CPU board (`< 30%` budget)** *(To Test)*: profilare rotazione software LVGL/DRM ed eliminare eventuali ridisegni superflui sulla Home.
 - [ ] **Riepilogo fine partita** *(To Test)*: card temporanea al termine di una sessione di gioco con FPS medi, `1% low`, picchi termici e durata.
 

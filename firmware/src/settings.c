@@ -250,15 +250,28 @@ void dp_read_board_sys_diag(dp_board_sys_diag_t *out)
 
 #ifndef _WIN32
     /* Sistema operativo / kernel */
+    bool is_buildroot = false;
+    FILE *fos = fopen("/etc/os-release", "r");
+    if (fos) {
+        char oline[128];
+        while (fgets(oline, (int)sizeof(oline), fos)) {
+            if (strstr(oline, "Buildroot") || strstr(oline, "buildroot")) {
+                is_buildroot = true;
+                break;
+            }
+        }
+        fclose(fos);
+    }
+    const char *os_prefix = is_buildroot ? "Buildroot" : "OpenSTLinux";
     struct utsname uts;
     if (uname(&uts) == 0) {
         char kver[sizeof(uts.release)];
         snprintf(kver, sizeof(kver), "%s", uts.release);
         char *dash = strchr(kver, '-');
         if (dash) *dash = '\0';
-        snprintf(out->os_name, sizeof(out->os_name), "OpenSTLinux %.32s", kver);
+        snprintf(out->os_name, sizeof(out->os_name), "%s %.32s", os_prefix, kver);
     } else {
-        snprintf(out->os_name, sizeof(out->os_name), "OpenSTLinux");
+        snprintf(out->os_name, sizeof(out->os_name), "%s", os_prefix);
     }
 
     /* CPU del processo desk_panel da /proc/self/stat */

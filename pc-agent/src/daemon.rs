@@ -726,6 +726,14 @@ fn stream_firmware_ota(
     weather: &WeatherWatcher,
     cpu_temp: &PawnIOCpuTempReader,
 ) -> bool {
+    if token.trim().is_empty() {
+        *sh.fw_ota.lock_ok() = FwOtaStatus {
+            state: "error".into(),
+            pct: 0,
+            message: "Imposta il codice di sicurezza (Sistema) per aggiornare il firmware".into(),
+        };
+        return true;
+    }
     let Some(fw_path) = find_bundled_firmware() else {
         *sh.fw_ota.lock_ok() = FwOtaStatus {
             state: "error".into(),

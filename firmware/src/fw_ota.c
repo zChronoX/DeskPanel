@@ -241,11 +241,17 @@ bool dp_fw_ota_handle_line(const char *line, const char *req_token)
         return false;
     }
 
-    if (req_token && req_token[0] != '\0') {
+    /* L'OTA sostituisce un binario che gira come root: senza codice di sicurezza (token LAN)
+     * chiunque sulla rete potrebbe installare un programma qualsiasi. Senza token si rifiuta. */
+    if (!req_token || req_token[0] == '\0') {
+        ota_abort("Imposta il codice di sicurezza (Sistema) per aggiornare il firmware");
+        return true;
+    }
+    {
         char tok[32] = "";
         extract_str(line, "token", tok, sizeof(tok));
         if (strcmp(tok, req_token) != 0) {
-            ota_abort("Token non valido per aggiornamento OTA");
+            ota_abort("Codice di sicurezza non valido per l'aggiornamento");
             return true;
         }
     }

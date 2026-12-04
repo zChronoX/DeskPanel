@@ -28,7 +28,8 @@ typedef struct {
     lv_obj_t *dim_overlay;
     lv_obj_t *views[DP_SCREEN_COUNT];
 
-    /* Dock a pillola 316 x 56 */
+    /* Dock a pillola 366 x 56: 7 pulsanti da 48 px a passo 50, 8 px di margine per lato
+     * dentro il bordo di 1 px (LVGL posiziona i figli dentro bordo + padding) */
     lv_obj_t *dock;
     lv_obj_t *dock_btns[DP_DOCK_COUNT];
     lv_obj_t *dock_pills[DP_DOCK_COUNT];

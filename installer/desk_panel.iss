@@ -36,6 +36,8 @@ Source: "..\pc-agent\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: i
 Source: "..\pc-agent\assets\desk_panel.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\pc-agent\pawnio-helper\bin\Release\net8.0-windows\*"; DestDir: "{app}\helper"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\firmware\dist\desk_panel"; DestDir: "{app}\firmware"; Flags: ignoreversion
+; Licenza SIL OFL 1.1 di Google Sans Flex (font incluso nell'app e nel firmware): va distribuita con il font
+Source: "..\assets\fonts\GoogleSansFlex\OFL.txt"; DestDir: "{app}\licenses"; DestName: "GoogleSansFlex-OFL.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

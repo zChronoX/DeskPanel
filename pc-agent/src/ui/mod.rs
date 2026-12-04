@@ -3,7 +3,7 @@ pub mod theme;
 
 use crate::config::{AgentConfig, DaemonSnapshot, DiscoveredBoard};
 use crate::daemon::ipc_request;
-use crate::discovery_logic::{link_kind, link_label};
+use crate::discovery_logic::{active_link_label, link_kind, link_label};
 use crate::gaming::GamingMetrics;
 use crate::weather::CitySearchResult;
 
@@ -21,7 +21,7 @@ use windows::Win32::System::Registry::{
 };
 
 use theme::{
-    apply_base_visuals, draw_board_mini_preview, font_light, font_med, font_reg, glass_card,
+    apply_base_visuals, draw_board_mini_preview, font_light, font_reg, font_xlight, glass_card,
     glass_card_pad, group_row, install_app_fonts, m3_button, m3_segmented, m3_slider_i32,
     m3_switch, paint_liquid_backdrop, section_eyebrow, status_chip, thin_divider, BtnStyle,
     GlassTheme, ACCENT_DARK_RGB, ACCENT_LIGHT_RGB, ACCENT_NAMES,
@@ -388,6 +388,7 @@ impl DesktopPanelApp {
         egui::SidePanel::left("dp_sidebar")
             .exact_width(228.0)
             .resizable(false)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::none()
                     .fill(panel_fill)
@@ -417,10 +418,10 @@ impl DesktopPanelApp {
                                 ui.add_space(6.0);
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 1.0;
-                                    ui.label(RichText::new("Desk Panel").font(font_med(15.0)).color(t.ink));
+                                    ui.label(RichText::new("Desk Panel").font(font_reg(15.0)).color(t.ink));
                                     ui.label(
                                         RichText::new("STM32MP157F-DK2")
-                                            .font(font_reg(11.0))
+                                            .font(font_light(11.0))
                                             .color(t.sub),
                                     );
                                 });
@@ -463,7 +464,7 @@ impl DesktopPanelApp {
 
                                 let g = ui.painter().layout_no_wrap(
                                     label.to_owned(),
-                                    if active { font_med(13.5) } else { font_reg(13.5) },
+                                    font_light(13.5),
                                     txt_col,
                                 );
                                 ui.painter().galley(
@@ -477,12 +478,7 @@ impl DesktopPanelApp {
                             ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
                                 let w = ui.available_width();
                                 let (frect, _) = ui.allocate_exact_size(Vec2::new(w, 52.0), Sense::hover());
-                                ui.painter().rect(
-                                    frect,
-                                    Rounding::same(16.0),
-                                    t.tile_fill,
-                                    Stroke::new(1.0_f32, t.edge_border),
-                                );
+                                ui.painter().rect(frect, Rounding::same(16.0), t.tile_fill, t.pill_stroke());
 
                                 let dot_col = if self.snap.connected { t.ok } else { t.warm };
                                 ui.painter().circle_filled(
@@ -495,21 +491,17 @@ impl DesktopPanelApp {
                                 } else {
                                     "In attesa"
                                 };
-                                let sg = ui.painter().layout_no_wrap(st_txt.to_owned(), font_med(12.0), t.ink);
+                                let sg = ui.painter().layout_no_wrap(st_txt.to_owned(), font_light(12.0), t.ink);
                                 ui.painter().galley(Pos2::new(frect.left() + 24.0, frect.top() + 10.0), sg, t.ink);
 
                                 let sub_str = if self.snap.connected {
                                     let ip_clean = self.snap.active_target.split(':').next().unwrap_or("192.168.1.135");
-                                    let kind_lbl = if self.snap.board_diag.iface == "usb0" || link_kind(ip_clean) == "usb" {
-                                        "USB"
-                                    } else {
-                                        "Wi-Fi"
-                                    };
+                                    let kind_lbl = active_link_label(&self.snap.board_diag.iface, ip_clean);
                                     format!("{} · {}", kind_lbl, ip_clean)
                                 } else {
                                     "Ricerca :7777".to_string()
                                 };
-                                let ug = ui.painter().layout_no_wrap(sub_str, font_reg(11.0), t.sub);
+                                let ug = ui.painter().layout_no_wrap(sub_str, font_light(11.0), t.sub);
                                 ui.painter().galley(Pos2::new(frect.left() + 14.0, frect.top() + 29.0), ug, t.sub);
 
                                 // Pulsante discreto chiaro/scuro in basso a destra della scheda stato
@@ -547,8 +539,8 @@ impl DesktopPanelApp {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new(title).font(font_light(26.0)).color(t.ink));
-                ui.label(RichText::new(subtitle).font(font_reg(13.0)).color(t.sub));
+                ui.label(RichText::new(title).font(font_xlight(26.0)).color(t.ink));
+                ui.label(RichText::new(subtitle).font(font_light(13.0)).color(t.sub));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if let Some((dot, label)) = chip {
@@ -568,13 +560,8 @@ impl DesktopPanelApp {
     // ==================== 0: PANORAMICA ====================
     fn view_overview(&mut self, ui: &mut egui::Ui, t: &GlassTheme) {
         let conn_chip = if self.snap.connected {
-            let link = if self.snap.board_diag.iface == "usb0"
-                || link_kind(&self.snap.active_target) == "usb"
-            {
-                "USB"
-            } else {
-                "Wi-Fi"
-            };
+            let target_ip = self.snap.active_target.split(':').next().unwrap_or("");
+            let link = active_link_label(&self.snap.board_diag.iface, target_ip);
             Some((t.ok, format!("Connessa · {}", link)))
         } else {
             Some((t.warm, "Board non trovata".into()))
@@ -589,14 +576,14 @@ impl DesktopPanelApp {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(format!("{:.0} %", pv.cpu_load))
-                        .font(font_light(28.0))
+                        .font(font_xlight(28.0))
                         .color(t.ink),
                 );
                 let sub = match pv.cpu_temp {
                     Some(ct) => format!("{:.0} °C · Attivo", ct),
                     None => "Temp. non attiva".into(),
                 };
-                ui.label(RichText::new(sub).font(font_reg(12.0)).color(t.sub));
+                ui.label(RichText::new(sub).font(font_light(12.0)).color(t.sub));
                 ui.add_space(8.0);
                 let (sr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
                 let vals: Vec<f32> = self.cpu_hist.iter().copied().collect();
@@ -608,7 +595,7 @@ impl DesktopPanelApp {
                 section_eyebrow(ui, t, "Scheda video");
                 ui.add_space(6.0);
                 let gl = pv.gpu_load.map(|v| format!("{} %", v)).unwrap_or_else(|| "—".into());
-                ui.label(RichText::new(gl).font(font_light(28.0)).color(t.ink));
+                ui.label(RichText::new(gl).font(font_xlight(28.0)).color(t.ink));
                 let gsub = if !pv.gpu_name.is_empty() {
                     let short = pv.gpu_name.replace("NVIDIA GeForce ", "");
                     match (pv.gpu_temp, pv.gpu_power_w) {
@@ -619,7 +606,7 @@ impl DesktopPanelApp {
                 } else {
                     "Nessuna GPU NVML".into()
                 };
-                ui.label(RichText::new(gsub).font(font_reg(11.5)).color(t.sub));
+                ui.label(RichText::new(gsub).font(font_light(11.5)).color(t.sub));
                 ui.add_space(8.0);
                 let (sr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
                 let vals: Vec<f32> = self.gpu_hist.iter().copied().collect();
@@ -633,14 +620,14 @@ impl DesktopPanelApp {
                 let tot = pv.ram_total_gb.max(1.0);
                 ui.label(
                     RichText::new(format!("{} / {:.0} GB", fmt_comma(pv.ram_used_gb, 1), tot))
-                        .font(font_light(26.0))
+                        .font(font_xlight(26.0))
                         .color(t.ink),
                 );
                 let vsub = match (pv.vram_used_gb, pv.vram_total_gb) {
                     (Some(vu), Some(vt)) => format!("VRAM {} / {:.0} GB", fmt_comma(vu, 1), vt),
                     _ => "RAM di sistema".into(),
                 };
-                ui.label(RichText::new(vsub).font(font_reg(12.0)).color(t.sub));
+                ui.label(RichText::new(vsub).font(font_light(12.0)).color(t.sub));
                 ui.add_space(16.0);
                 let (br, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 7.0), Sense::hover());
                 ui.painter().rect_filled(br, Rounding::same(3.5), t.pill_track);
@@ -658,16 +645,16 @@ impl DesktopPanelApp {
                 section_eyebrow(ui, t, "Rete");
                 ui.add_space(6.0);
                 let ptxt = pv.ping_ms.map(|p| format!("{} ms", p)).unwrap_or_else(|| "—".into());
-                ui.label(RichText::new(ptxt).font(font_light(28.0)).color(t.ink));
+                ui.label(RichText::new(ptxt).font(font_xlight(28.0)).color(t.ink));
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let (drec, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
                     icons::icon_arrow_up_down(ui.painter(), drec, false, t.accent);
-                    ui.label(RichText::new(format_kbps_it(pv.net_down_kbps)).font(font_reg(11.8)).color(t.sub));
+                    ui.label(RichText::new(format_kbps_it(pv.net_down_kbps)).font(font_light(11.8)).color(t.sub));
                     ui.add_space(4.0);
                     let (urec, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
                     icons::icon_arrow_up_down(ui.painter(), urec, true, t.muted);
-                    ui.label(RichText::new(format_kbps_it(pv.net_up_kbps)).font(font_reg(11.8)).color(t.sub));
+                    ui.label(RichText::new(format_kbps_it(pv.net_up_kbps)).font(font_light(11.8)).color(t.sub));
                 });
                 ui.add_space(10.0);
                 let wx_lbl = if !pv.weather_city.is_empty() {
@@ -679,7 +666,7 @@ impl DesktopPanelApp {
                 } else {
                     pv.weather_summary.clone()
                 };
-                ui.label(RichText::new(wx_lbl).font(font_reg(12.0)).color(t.muted));
+                ui.label(RichText::new(wx_lbl).font(font_light(12.0)).color(t.muted));
             });
         });
 
@@ -837,7 +824,7 @@ impl DesktopPanelApp {
                 ui.vertical(|ui| {
                     section_eyebrow(ui, t, "Dispositivo");
                     ui.add_space(4.0);
-                    ui.label(RichText::new(&host).font(font_light(22.0)).color(t.ink));
+                    ui.label(RichText::new(&host).font(font_xlight(22.0)).color(t.ink));
                     ui.add_space(4.0);
 
                     let fw_str = if bd.valid && !bd.fw.is_empty() {
@@ -852,6 +839,8 @@ impl DesktopPanelApp {
                     };
                     let net_str = if bd.valid && bd.iface == "usb0" {
                         format!("USB · {}", bd.ip)
+                    } else if bd.valid && active_link_label(&bd.iface, &bd.ip) == "Ethernet" {
+                        format!("Ethernet · {}", bd.ip)
                     } else if bd.valid && bd.wifi_dbm != 0 {
                         let q = if bd.wifi_dbm >= -60 {
                             "segnale ottimo"
@@ -868,7 +857,7 @@ impl DesktopPanelApp {
                     };
                     ui.label(
                         RichText::new(format!("Firmware {} · {} · {}", fw_str, os_str, net_str))
-                            .font(font_reg(12.5))
+                            .font(font_light(12.5))
                             .color(t.sub),
                     );
                     ui.add_space(12.0);
@@ -896,31 +885,31 @@ impl DesktopPanelApp {
         glass_card_pad(ui, t, egui::Margin::symmetric(20.0, 16.0), 24.0, |ui| {
             ui.columns(4, |cols| {
                 cols[0].vertical(|ui| {
-                    ui.label(RichText::new("CPU board").font(font_reg(12.0)).color(t.sub));
+                    ui.label(RichText::new("CPU board").font(font_light(12.0)).color(t.sub));
                     let v = if bd.valid { format!("{} %", bd.cpu_pct) } else { "—".into() };
-                    ui.label(RichText::new(v).font(font_light(24.0)).color(t.ink));
+                    ui.label(RichText::new(v).font(font_xlight(24.0)).color(t.ink));
                 });
                 cols[1].vertical(|ui| {
-                    ui.label(RichText::new("Temperatura SoC").font(font_reg(12.0)).color(t.sub));
+                    ui.label(RichText::new("Temperatura SoC").font(font_light(12.0)).color(t.sub));
                     let v = if bd.valid && bd.soc_temp >= 0.0 {
                         format!("{:.0} °C", bd.soc_temp)
                     } else {
                         "—".into()
                     };
-                    ui.label(RichText::new(v).font(font_light(24.0)).color(t.ink));
+                    ui.label(RichText::new(v).font(font_xlight(24.0)).color(t.ink));
                 });
                 cols[2].vertical(|ui| {
-                    ui.label(RichText::new("Memoria").font(font_reg(12.0)).color(t.sub));
+                    ui.label(RichText::new("Memoria").font(font_light(12.0)).color(t.sub));
                     let v = if bd.valid && bd.ram_total_mb > 0 {
                         format!("{} / {} MB", bd.ram_used_mb, bd.ram_total_mb)
                     } else {
                         "—".into()
                     };
-                    ui.label(RichText::new(v).font(font_light(24.0)).color(t.ink));
+                    ui.label(RichText::new(v).font(font_xlight(24.0)).color(t.ink));
                 });
                 cols[3].vertical(|ui| {
-                    ui.label(RichText::new("Schermo").font(font_reg(12.0)).color(t.sub));
-                    ui.label(RichText::new("800 × 480").font(font_light(24.0)).color(t.ink));
+                    ui.label(RichText::new("Schermo").font(font_light(12.0)).color(t.sub));
+                    ui.label(RichText::new("800 × 480").font(font_xlight(24.0)).color(t.ink));
                 });
             });
         });
@@ -956,6 +945,7 @@ impl DesktopPanelApp {
                 }
             });
 
+            let no_token = self.edit_cfg.lan_token.trim().is_empty();
             let ota_desc = if ota.state == "sending" || ota.state == "verifying" {
                 ota.message.clone()
             } else if ota.state == "done" {
@@ -964,6 +954,8 @@ impl DesktopPanelApp {
                 format!("Errore: {}", ota.message)
             } else if !bundled_avail {
                 "Compila il firmware ARM per abilitare l'aggiornamento via rete".into()
+            } else if no_token {
+                "Per sicurezza serve il codice di sicurezza: impostalo nella pagina Sistema".into()
             } else {
                 "Invia il firmware incluso nell'app e riavvia il pannello".into()
             };
@@ -972,6 +964,8 @@ impl DesktopPanelApp {
                 let busy = ota.state == "sending" || ota.state == "verifying";
                 if busy {
                     status_chip(ui, t, t.accent, &format!("{} %", ota.pct));
+                } else if no_token && !self.demo_mode {
+                    status_chip(ui, t, t.muted, "Serve il codice");
                 } else if m3_button(ui, t, "Installa", BtnStyle::Tonal).clicked() {
                     if self.demo_mode {
                         toast_msg = Some("Demo: OTA pronto su board reale");
@@ -1057,7 +1051,7 @@ impl DesktopPanelApp {
                 let acc_idx = (self.edit_cfg.board.accent.clamp(0, 5)) as usize;
                 ui.label(
                     RichText::new(format!("Selezionato: {}", ACCENT_NAMES[acc_idx]))
-                        .font(font_reg(12.0))
+                        .font(font_light(12.0))
                         .color(t.sub),
                 );
             });
@@ -1075,7 +1069,7 @@ impl DesktopPanelApp {
                 ui.add_space(12.0);
                 ui.label(
                     RichText::new("Le modifiche arrivano sulla board in meno di un secondo.")
-                        .font(font_reg(12.5))
+                        .font(font_light(12.5))
                         .color(t.sub),
                 );
             });
@@ -1112,7 +1106,7 @@ impl DesktopPanelApp {
                 |ui| {
                     ui.label(
                         RichText::new(format!("{} %", self.edit_cfg.board.brightness))
-                            .font(font_med(13.5))
+                            .font(font_light(13.5))
                             .color(t.ink),
                     );
                     board_changed |= m3_slider_i32(
@@ -1166,7 +1160,7 @@ impl DesktopPanelApp {
                             .desired_width(68.0)
                             .margin(egui::Margin::symmetric(8.0, 5.0)),
                     );
-                    ui.label(RichText::new("->").font(font_reg(13.0)).color(t.sub));
+                    ui.label(RichText::new("->").font(font_light(13.0)).color(t.sub));
                     let r_start = ui.add(
                         egui::TextEdit::singleline(&mut self.night_start_text)
                             .desired_width(68.0)
@@ -1204,7 +1198,7 @@ impl DesktopPanelApp {
                 |ui| {
                     ui.label(
                         RichText::new(format!("{} %", self.edit_cfg.board.night_brightness))
-                            .font(font_med(13.5))
+                            .font(font_light(13.5))
                             .color(t.ink),
                     );
                     board_changed |= m3_slider_i32(
@@ -1308,7 +1302,7 @@ impl DesktopPanelApp {
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new(&self.edit_cfg.city)
-                            .font(font_light(22.0))
+                            .font(font_xlight(22.0))
                             .color(t.ink),
                     );
                     let mut loc_sub = [self.edit_cfg.city_admin1.as_str(), self.edit_cfg.city_country.as_str()]
@@ -1326,7 +1320,7 @@ impl DesktopPanelApp {
                     if loc_sub.is_empty() {
                         loc_sub = "Coordinate risolte automaticamente".into();
                     }
-                    ui.label(RichText::new(loc_sub).font(font_reg(12.5)).color(t.sub));
+                    ui.label(RichText::new(loc_sub).font(font_light(12.5)).color(t.sub));
                 });
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1336,7 +1330,7 @@ impl DesktopPanelApp {
                         .weather_temp
                         .map(|v| format!("{:.0} °C", v))
                         .unwrap_or_else(|| "—".into());
-                    ui.label(RichText::new(temp_txt).font(font_light(30.0)).color(t.ink));
+                    ui.label(RichText::new(temp_txt).font(font_xlight(30.0)).color(t.ink));
                 });
             });
         });
@@ -1415,7 +1409,7 @@ impl DesktopPanelApp {
             ui.add_space(10.0);
             ui.label(
                 RichText::new("La località viene salvata con le sue coordinate: niente più omonimi sbagliati.")
-                    .font(font_reg(12.0))
+                    .font(font_light(12.0))
                     .color(t.muted),
             );
         });
@@ -1457,7 +1451,7 @@ impl DesktopPanelApp {
                                 let stroke = if selected {
                                     Stroke::new(1.8_f32, t.accent)
                                 } else {
-                                    Stroke::new(1.0_f32, t.edge_border)
+                                    t.pill_stroke()
                                 };
                                 ui.painter().rect(rect, Rounding::same(18.0), fill, stroke);
 
@@ -1474,7 +1468,7 @@ impl DesktopPanelApp {
 
                                 let tg = ui.painter().layout(
                                     sc.title.clone(),
-                                    font_med(13.0),
+                                    font_light(13.0),
                                     t.ink,
                                     col_w - 24.0,
                                 );
@@ -1510,7 +1504,7 @@ impl DesktopPanelApp {
                         );
                     });
 
-                    ui.label(RichText::new("Icona").font(font_med(13.5)).color(t.ink));
+                    ui.label(RichText::new("Icona").font(font_light(13.5)).color(t.ink));
                     ui.add_space(6.0);
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::splat(6.0);
@@ -1698,7 +1692,7 @@ impl DesktopPanelApp {
 
                 ui.label(
                     RichText::new("I frame al secondo arrivano da RivaTuner Statistics Server (già incluso in MSI Afterburner): solo lettura, nessun permesso di amministratore.")
-                        .font(font_reg(12.0))
+                        .font(font_light(12.0))
                         .color(t.muted),
                 );
             });
@@ -1713,7 +1707,7 @@ impl DesktopPanelApp {
                     } else {
                         "Gioco attivo".into()
                     };
-                    ui.label(RichText::new(fps_str).font(font_light(28.0)).color(t.ink));
+                    ui.label(RichText::new(fps_str).font(font_xlight(28.0)).color(t.ink));
                     let mins = gm.session_s / 60;
                     let dur_str = if mins >= 60 {
                         format!("da {} h {} min", mins / 60, mins % 60)
@@ -1722,7 +1716,7 @@ impl DesktopPanelApp {
                     };
                     ui.label(
                         RichText::new(format!("{} · {}", gm.name, dur_str))
-                            .font(font_reg(13.0))
+                            .font(font_light(13.0))
                             .color(t.sub),
                     );
                     ui.add_space(16.0);
@@ -1750,12 +1744,12 @@ impl DesktopPanelApp {
                         } else {
                             "RivaTuner non attivo per questo gioco".into()
                         };
-                        ui.label(RichText::new(ft_txt).font(font_med(13.0)).color(t.ink));
+                        ui.label(RichText::new(ft_txt).font(font_light(13.0)).color(t.ink));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if gm.fps_avg > 0 {
                                 ui.label(
                                     RichText::new(format!("Media {} fps", gm.fps_avg))
-                                        .font(font_reg(12.5))
+                                        .font(font_light(12.5))
                                         .color(t.sub),
                                 );
                             }
@@ -1765,13 +1759,13 @@ impl DesktopPanelApp {
                     ui.add_space(32.0);
                     ui.label(
                         RichText::new("Nessun gioco in primo piano")
-                            .font(font_med(16.0))
+                            .font(font_light(16.0))
                             .color(t.ink),
                     );
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new("Avvia un gioco: se \"Apri quando parte un gioco\" è attivo, la board passerà automaticamente alla schermata Gaming.")
-                            .font(font_reg(12.5))
+                            .font(font_light(12.5))
                             .color(t.sub),
                     );
                     ui.add_space(36.0);
@@ -1868,7 +1862,7 @@ impl DesktopPanelApp {
                 ui,
                 t,
                 "Codice di sicurezza",
-                "Facoltativo — protegge i comandi sulla stessa rete locale",
+                "Protegge i comandi sulla rete locale; obbligatorio per aggiornare il firmware",
                 false,
                 |ui| {
                     if m3_button(ui, t, "Genera", BtnStyle::Tonal).clicked() {
@@ -1904,7 +1898,7 @@ impl DesktopPanelApp {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(format!("Desk Panel {}", env!("CARGO_PKG_VERSION")))
-                    .font(font_reg(12.5))
+                    .font(font_light(12.5))
                     .color(t.muted),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

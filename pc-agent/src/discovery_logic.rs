@@ -107,6 +107,18 @@ pub fn group_boards(raw: &[(String, u16, String)], my_host: &str) -> Vec<Discove
     out
 }
 
+/// Collegamento in uso, dal nome dell'interfaccia che la board riporta in `board_diag`
+/// (`wlan0`, `eth0`, `usb0`); se manca, dall'indirizzo IP.
+pub fn active_link_label(iface: &str, ip: &str) -> &'static str {
+    if iface.starts_with("usb") || (iface.is_empty() && link_kind(ip) == "usb") {
+        "USB"
+    } else if iface.starts_with("eth") || iface.starts_with("end") {
+        "Ethernet"
+    } else {
+        "Wi-Fi"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +150,15 @@ mod tests {
         assert_eq!(g.len(), 1);
         assert_eq!(g[0].link, "usb");
         assert!(g[0].alt.is_empty());
+    }
+
+    #[test]
+    fn active_link_from_board_iface() {
+        assert_eq!(active_link_label("eth0", "192.168.1.135"), "Ethernet");
+        assert_eq!(active_link_label("wlan0", "192.168.1.135"), "Wi-Fi");
+        assert_eq!(active_link_label("usb0", "192.168.7.1"), "USB");
+        assert_eq!(active_link_label("", "192.168.7.1"), "USB");
+        assert_eq!(active_link_label("", "192.168.1.135"), "Wi-Fi");
     }
 
     #[test]

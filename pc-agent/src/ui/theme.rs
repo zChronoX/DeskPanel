@@ -51,6 +51,16 @@ pub struct GlassTheme {
 }
 
 impl GlassTheme {
+    /// Bordo di chip, pillole e tessere: in tema scuro nessun bordo (i bordi chiari su fondo
+    /// scuro risultavano "bianchi"), in chiaro il filo bianco del vetro.
+    pub fn pill_stroke(&self) -> Stroke {
+        if self.dark {
+            Stroke::NONE
+        } else {
+            Stroke::new(1.0_f32, self.edge_border)
+        }
+    }
+
     pub fn for_accent(dark: bool, accent_idx: i32) -> Self {
         let idx = (accent_idx.clamp(0, 5)) as usize;
         if !dark {
@@ -98,8 +108,8 @@ impl GlassTheme {
                 rail_active: Color32::from_rgba_unmultiplied(ar, ag, ab, 46),
                 sheet_fill: Color32::from_rgba_unmultiplied(22, 36, 56, 198),
                 tile_fill: Color32::from_rgba_unmultiplied(26, 43, 66, 185),
-                edge_border: Color32::from_rgba_unmultiplied(255, 255, 255, 32),
-                specular_top: Color32::from_rgba_unmultiplied(255, 255, 255, 64),
+                edge_border: Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+                specular_top: Color32::TRANSPARENT,
                 ambient_shadow: Shadow {
                     offset: Vec2::new(0.0, 12.0),
                     blur: 30.0,
@@ -120,10 +130,14 @@ impl GlassTheme {
 pub fn install_app_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
 
+    let xlight_bytes = include_bytes!("../../assets/fonts/GoogleSansFlex-ExtraLight.ttf");
     let light_bytes = include_bytes!("../../assets/fonts/GoogleSansFlex-Light.ttf");
     let reg_bytes = include_bytes!("../../assets/fonts/GoogleSansFlex-Regular.ttf");
     let med_bytes = include_bytes!("../../assets/fonts/GoogleSansFlex-Medium.ttf");
 
+    fonts
+        .font_data
+        .insert("gsf_xlight".to_owned(), FontData::from_static(xlight_bytes));
     fonts
         .font_data
         .insert("gsf_light".to_owned(), FontData::from_static(light_bytes));
@@ -134,20 +148,47 @@ pub fn install_app_fonts(ctx: &egui::Context) {
         .font_data
         .insert("gsf_medium".to_owned(), FontData::from_static(med_bytes));
 
+    // Font di riserva di egui (emoji, simboli): servono anche ai pesi Light e Medium,
+    // altrimenti un carattere assente da Google Sans Flex diventa un quadratino.
+    let fallback: Vec<String> = fonts
+        .families
+        .get(&FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
+
     fonts
         .families
         .entry(FontFamily::Proportional)
         .or_default()
-        .insert(0, "gsf_regular".to_owned());
+        .insert(0, "gsf_light".to_owned());
 
+    let with_fallback = |primary: &str| {
+        let mut v = vec![primary.to_owned()];
+        v.extend(fallback.iter().cloned());
+        v
+    };
     fonts
         .families
-        .insert(FontFamily::Name("light".into()), vec!["gsf_light".to_owned()]);
+        .insert(FontFamily::Name("xlight".into()), with_fallback("gsf_xlight"));
     fonts
         .families
-        .insert(FontFamily::Name("medium".into()), vec!["gsf_medium".to_owned()]);
+        .insert(FontFamily::Name("light".into()), with_fallback("gsf_light"));
+    fonts
+        .families
+        .insert(FontFamily::Name("regular".into()), with_fallback("gsf_regular"));
+    fonts
+        .families
+        .insert(FontFamily::Name("medium".into()), with_fallback("gsf_medium"));
 
     ctx.set_fonts(fonts);
+}
+
+// Pesi (rivisti il 4 dicembre: egui disegna il testo piu' spesso di un browser):
+// 200 per numeri grandi e titoli di pagina; 300 per tutto il resto (titoli delle righe, menu,
+// pulsanti, chip, descrizioni, testo senza font esplicito); 400 solo per il nome "Desk Panel"
+// e per le etichette maiuscole piccole (11 px, dove il 300 non si legge). 500 non usato.
+pub fn font_xlight(size: f32) -> egui::FontId {
+    egui::FontId::new(size, FontFamily::Name("xlight".into()))
 }
 
 pub fn font_light(size: f32) -> egui::FontId {
@@ -155,9 +196,11 @@ pub fn font_light(size: f32) -> egui::FontId {
 }
 
 pub fn font_reg(size: f32) -> egui::FontId {
-    egui::FontId::new(size, FontFamily::Proportional)
+    egui::FontId::new(size, FontFamily::Name("regular".into()))
 }
 
+/// Riservato a titoli particolari (oggi non usato).
+#[allow(dead_code)]
 pub fn font_med(size: f32) -> egui::FontId {
     egui::FontId::new(size, FontFamily::Name("medium".into()))
 }
@@ -174,8 +217,14 @@ pub fn apply_base_visuals(ctx: &egui::Context, t: &GlassTheme) {
     v.override_text_color = Some(t.ink);
     v.widgets.noninteractive.bg_fill = t.tile_fill;
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, t.ink);
+    // Il grigio predefinito di egui (separatori, bordo dei campi) in scuro sembrava bianco
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, t.divider);
     v.widgets.inactive.bg_fill = t.input_fill;
-    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, t.divider);
+    v.widgets.inactive.bg_stroke = if t.dark {
+        Stroke::NONE
+    } else {
+        Stroke::new(1.0_f32, t.divider)
+    };
     v.widgets.inactive.rounding = Rounding::same(12.0);
     v.widgets.hovered.bg_fill = t.input_fill;
     v.widgets.hovered.bg_stroke = Stroke::new(1.2_f32, t.accent);
@@ -294,7 +343,7 @@ pub fn glass_card_pad<R>(
 pub fn section_eyebrow(ui: &mut Ui, t: &GlassTheme, label: &str) {
     ui.label(
         RichText::new(label.to_uppercase())
-            .font(font_med(11.0))
+            .font(font_reg(11.0))
             .color(t.muted),
     );
 }
@@ -333,9 +382,9 @@ pub fn group_row(
                 |ui| {
                     ui.set_width(rem_w);
                     ui.spacing_mut().item_spacing.y = 2.5;
-                    ui.label(RichText::new(title).font(font_med(14.0)).color(t.ink));
+                    ui.label(RichText::new(title).font(font_light(14.0)).color(t.ink));
                     if !desc.is_empty() {
-                        ui.label(RichText::new(desc).font(font_reg(12.0)).color(t.sub));
+                        ui.label(RichText::new(desc).font(font_light(12.0)).color(t.sub));
                     }
                 },
             );
@@ -398,7 +447,7 @@ pub fn m3_segmented<T: Copy + PartialEq>(
     let mut inner_w = 0.0_f32;
     for (idx, (val, text)) in options.iter().enumerate() {
         let selected = *current == *val;
-        let font = font_med(12.4);
+        let font = font_light(12.4);
         let text_col = if selected { t.ink } else { t.sub };
         let galley = ui.painter().layout_no_wrap((*text).to_owned(), font, text_col);
         let btn_w = (galley.size().x + 22.0).max(50.0);
@@ -428,12 +477,7 @@ pub fn m3_segmented<T: Copy + PartialEq>(
                 Rounding::same(11.0),
                 Color32::from_rgba_unmultiplied(12, 34, 68, if t.dark { 72 } else { 16 }),
             );
-            ui.painter().rect(
-                rect,
-                Rounding::same(11.0),
-                t.pill_thumb,
-                Stroke::new(1.0_f32, t.edge_border),
-            );
+            ui.painter().rect(rect, Rounding::same(11.0), t.pill_thumb, t.pill_stroke());
         } else if resp.hovered() {
             ui.painter().rect_filled(
                 rect,
@@ -500,7 +544,7 @@ pub enum BtnStyle {
 }
 
 pub fn m3_button(ui: &mut Ui, t: &GlassTheme, text: &str, style: BtnStyle) -> Response {
-    let font = font_med(12.8);
+    let font = font_light(12.8);
     let fg = match style {
         BtnStyle::Filled => Color32::WHITE,
         BtnStyle::Tonal => t.accent,
@@ -554,15 +598,10 @@ pub fn m3_button(ui: &mut Ui, t: &GlassTheme, text: &str, style: BtnStyle) -> Re
 pub fn status_chip(ui: &mut Ui, t: &GlassTheme, dot: Color32, text: &str) {
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), font_med(12.0), t.ink);
+        .layout_no_wrap(text.to_owned(), font_light(12.0), t.ink);
     let sz = Vec2::new(galley.size().x + 30.0, 28.0);
     let (rect, _) = ui.allocate_exact_size(sz, Sense::hover());
-    ui.painter().rect(
-        rect,
-        Rounding::same(14.0),
-        t.tile_fill,
-        Stroke::new(1.0_f32, t.edge_border),
-    );
+    ui.painter().rect(rect, Rounding::same(14.0), t.tile_fill, t.pill_stroke());
     let dc = Pos2::new(rect.left() + 12.0, rect.center().y);
     ui.painter().circle_filled(dc, 4.0, dot);
     ui.painter().galley(

@@ -1,7 +1,7 @@
 # Desk Panel MP157 — documento di progetto
 
 > Fonte di verità del progetto: cosa esiste, cosa è stato verificato, come si lavora e cosa resta da fare.
-> **Ultimo aggiornamento: 4 dicembre 2026 (Lotto E — pronto per verifica live e release `v1.2.0`).**
+> **Ultimo aggiornamento: 4 dicembre 2026 (Lotti A–F completati — release `v1.2.0` completa di immagine Buildroot).**
 >
 > **Per riprendere il lavoro in una nuova chat:** leggi le sezioni **0**, **1** e **8** (piano di lavoro), poi il resto quando serve.
 > Ogni affermazione è marcata come **[verificato]** (provato davvero, sulla board o con un test) oppure **[da verificare]**.
@@ -34,9 +34,9 @@
 
 **Metodo deciso il 3 dicembre:** Claude scrive i lotti A, B, C, D di fila verificando tutto quello che si può verificare senza board e senza Windows; l'utente fa **tutte le prove alla fine**, con una checklist. Le parti "non alla cieca" (B7, B8, verifica RTSS di C1) si scrivono comunque e si provano alla fine. Ogni lotto viene salvato come istantanea git (albero, non commit) e l'utente fa un commit per lotto con lo script della sezione 8.
 
-**Lotti A, B, C, D ed E (`v1.2.0`, 3–4 dicembre): codice, asset e pacchetti completati, da verificare dal vivo su PC Windows e STM32MP157F-DK2 prima dei commit e del tag finale.** Dettagli, script commit e checklist nella sezione 8.
+**Lotti A–F (`v1.2.0`, 3–4 dicembre): codice, asset, installer Windows e immagine Buildroot minimale completati, pronti per le prove finali e la release.** Dettagli, script dei 6 commit e checklist nella sezione 8.
 
-**Approvato e da implementare:** redesign dell'app PC, rifiniture della board, nuove feature (Gaming con FPS, muto microfono, seek, modalità notte, processi, pagina Board), correzioni tecniche, rimozione del logo ST, release su GitHub. Poi Buildroot. Dettagli nella sezione 8.
+**Buildroot sulla board (4 dicembre):** l'immagine `v1.2.0` è scritta sulla SanDisk 32 GB. **Wi-Fi permanente [verificato sulla board]** dopo la correzione del driver `brcmfmac` (sezione 8, Lotto F): firmware caricato a 4,6 s, `wlan0` su "Powerline 1" con IP `192.168.1.135`. **Da fare:** la prova completa della sezione 10 su Buildroot (avvio, schermate, PC, CPU/RAM) e le prove dal vivo dei lotti A–E (checklist nella sezione 8). Revisione del codice del 4 dicembre: sezione 7.1.
 
 ---
 
@@ -227,7 +227,9 @@ Canvas di riferimento: artifact **"Desk Panel MP157 — layout"** (claude.ai). C
 - **SF Pro di Apple non si può usare**: la licenza ne vieta l'uso fuori dalle piattaforme Apple.
 - È un font **variabile**: LVGL (TinyTTF) ed egui vogliono file statici, quindi si generano le istanze 300/400/500 con `fontTools.varLib.instancer`. Mettere i TTF sorgente e `OFL.txt` nel repo (`assets/fonts/GoogleSansFlex/`).
 - **[verificato, 3 dicembre]** Google Sans Flex ha le cifre tabulari: feature `tnum` con glifi `zero.tf`…`nine.tf` tutti larghi 1290 unità, stessi nomi di Inter. `gen_assets.py` li usa già (rimappa '0'..'9' sui `.tf` e controlla che le larghezze siano uguali). Assi del font variabile: `opsz` 1–144, `wdth` 25–151, `wght` 1–1000, `ROND` 0–100, `slnt` −10–0.
-- Oggi: board = Inter Light/Regular/Medium con `tnum`; app PC = Inter Regular/Medium/SemiBold (troppo pesante: era uno dei motivi del look "vibe coded").
+- **Pesi nell'app PC (rivisti il 4 dicembre, seconda prova):** egui disegna il testo più spesso di un browser, quindi un passo più leggero: **200** per numeri grandi e titoli di pagina; **300** per tutto il resto (titoli delle righe, menu, pulsanti, chip, descrizioni, campi di testo); **400** solo per "Desk Panel" nella barra laterale e per le etichette maiuscole da 11 px (es. COLLEGAMENTO). Il 500 resta nel programma ma non è usato.
+- **Bordi (4 dicembre):** in tema scuro niente bordi sulle pillole (chip, pulsanti, campi, segmentati, riquadro "Board connessa", tessere Azioni) e bordo dei pannelli quasi invisibile, senza riflesso in alto; in tutte le modalità tolta la riga verticale tra menu laterale e pagina (separatore di `SidePanel`).
+- **Font dell'app** (ExtraLight 200, Light 300, Regular 400, Medium 500) generati da `pc-agent/tools/gen_app_fonts.py` dal font variabile: tutti a opsz 18 (prima Regular e Medium erano a opsz 14, con tratti più spessi del 7–8%), cifre rimappate sui glifi tabulari (`zero.tf`…, egui non applica `tnum`), latino completo. La board usa ancora le istanze in `assets/fonts/GoogleSansFlex/` (aspetto già approvato sul pannello).
 
 ### 5.3 Token colore (board, tema Ghiaccio)
 
@@ -310,6 +312,17 @@ Verifiche: l'agent compila sul PC dell'utente [verificato]; la nuova discovery p
 - Logo ST: all'avvio compaiono il logo di U-Boot e lo splash di ST (psplash).
 
 ---
+
+### 7.1 Revisione del 4 dicembre (codice dei lotti A–F)
+
+Tutti i punti A1–A11, B1–B8, C1–C6, D, E, F risultano presenti nel codice. Il firmware compila senza warning (`gcc -Wall -Wextra`, x86). Il font incorporato nel firmware è davvero Google Sans Flex (i nomi `inter_*` in `inter_fonts_data.c` sono solo rimasti dal vecchio font) e copre tutti i caratteri usati (`à ì À × − — · °`). Osservazioni e decisioni dell'utente (4 dicembre): **corrette** tutte, tranne la dock, che era un falso allarme.
+
+- **Immagine Buildroot con il Wi-Fi dentro da non pubblicare**: compilata con `-WifiSsid/-WifiPsk` contiene la chiave della rete di casa. **Corretto:** in quel caso lo zip si chiama `DeskPanel-MP157-Buildroot-v1.2.0-PRIVATA-wifi.zip` e lo script stampa un avviso; lo zip del 4 dicembre è stato rinominato così. Per la release: ricompilare **senza** quei parametri. **Trovato in verifica:** la prima build senza Wi-Fi conteneva ancora il file della build precedente (Buildroot riusa `output/target`); ora `post-build.sh` lo cancella quando SSID e password non sono passati [verificato in test].
+- **OTA senza token**: con il token LAN vuoto (predefinito) chiunque sulla rete di casa può installare un binario che gira come root. La verifica SHA-256 controlla solo che il file arrivi intero, non chi lo manda. Rischio pari a quello di SSH root senza password (Dropbear `-B`), quindi accettabile in una rete di casa; **Corretto:** la board rifiuta l'OTA se il token LAN (nell'app: "Codice di sicurezza", pagina Sistema) è vuoto o diverso; l'agent non parte nemmeno e la pagina Board mostra "Serve il codice". Il firmware già sulla board accetta ancora l'OTA senza token finché non viene aggiornato.
+- **Interfaccia nella pagina Board**: `dp_net_rx_get_local_endpoint()` (`net_rx.c`) indovina l'interfaccia dall'IP: con il cavo Ethernet in `192.168.1.x` mostra `wlan0`. Inoltre legge `g_local_ip` fuori dal lock (race minima). **Corretto:** alla connessione la board cerca con `getifaddrs()` l'interfaccia che ha l'IP locale (provato: `127.0.0.1` → `lo`) e la copia sotto lock; l'app mostra Wi-Fi / Ethernet / USB (`active_link_label()`, con test).
+- **Log senza limite su Buildroot**: `S20desk-panel` scrive in `/var/log/desk_panel.log`, che su Buildroot sta in RAM (`/var/log` → `/tmp`), senza rotazione. **Corretto:** `S20desk-panel` manda l'output a syslog (`logger -t desk_panel` tramite una FIFO), che ruota `/var/log/messages` a 200 KB. Lettura: `grep desk_panel /var/log/messages`.
+- **Licenza del font**: l'installer distribuisce Google Sans Flex dentro l'agent ma non include `OFL.txt` (la licenza OFL chiede che accompagni il font). **Corretto:** l'installer copia `licenses\GoogleSansFlex-OFL.txt`, l'immagine Buildroot `/home/root/desk_panel/licenses/GoogleSansFlex-OFL.txt` (il post-build si ferma se manca).
+- **Dock**: 7 icone, larga 366 px invece dei 316 della tavola (approvata con 6 icone). Il "margine 8 / 10 px" era un **errore di revisione**: LVGL posiziona i figli dentro bordo (1 px) + padding, quindi i margini sono 8 px per lato e 3 px sopra e sotto. Nessuna modifica, solo il commento nel codice.
 
 ## 8. Piano di lavoro (approvato il 3 dicembre)
 
@@ -455,9 +468,9 @@ Verifiche eseguite:
 - [verificato sul PC] installer Inno Setup 6 (`installer/DeskPanel_Setup.exe`, `7.745.912` byte) generato con successo includendo agent `1.2.0`, helper PawnIO e `firmware/desk_panel`.
 - [verificato sulla board reale, 4 dicembre] STM32MP157F-DK2 (Linux 6.18.37): `desk_panel` `18,0%` CPU in `top -d 3` (media `9,8%` su 8 min di `desk-panel.service`: `47,26 s` CPU, picco `4,7 MB`), `5,3 MB` RSS, RAM sistema `117/385 MB` (`268 MB` disponibili), SoC `39,3 °C` — ampiamente dentro il budget della sezione 10 (`< 30%` CPU, `< 50 MB` RAM).
 
-#### Procedura di commit per lotto (Lotti A → E)
+#### Procedura di commit per lotto (Lotti A → F)
 
-Dopo aver eseguito le verifiche dal vivo sotto, puoi trasformare le istantanee salvate (lotti A..D) più le modifiche finali del lotto E in 5 commit ordinati partendo da `1c31eea` con questo script PowerShell (tutti i commit usano esclusivamente il tuo autore git):
+Dopo aver eseguito le verifiche dal vivo sotto, puoi trasformare le istantanee salvate (lotti A..E) più il Lotto F (Buildroot) in **6 commit ordinati** partendo da `1c31eea` con questo script PowerShell (tutti i commit usano esclusivamente il tuo autore git):
 
 ```powershell
 # Eseguire nella root della repository dopo la verifica dal vivo
@@ -468,15 +481,20 @@ $cA = git commit-tree a9b9b85b0180538302e81808fba5475ac94d5202 -p $base -m "lott
 $cB = git commit-tree b3d0754917015553afb70dd5750a9fc60aa34940 -p $cA   -m "lotto B: Google Sans Flex, Audio deck adattivo, Shortcuts con icone, Meteo dettagliato, Musica e rimozione splash ST"
 $cC = git commit-tree f791c3a5a433aa6757c896252b27f9d9d8684e65 -p $cB   -m "lotto C: schermata Gaming RTSS, muto microfono, seek musica, modalità notte, top processi e pagina Board OTA"
 $cD = git commit-tree bb5d94da94b17d8883d05b920e22aa57b406493e -p $cC   -m "lotto D: redesign app Windows 8 pagine Liquid Glass + Material 3 con Google Sans Flex"
+$cE = git commit-tree 29617e4b5bb9359046d7072ede15d31041964fe4 -p $cD   -m "lotto E: release v1.2.0, README, preview assets, CI OTA bundle e installer"
 
-git update-ref refs/heads/main $cD
-git reset --mixed $cD
+git update-ref refs/heads/main $cE
+git reset --mixed $cE
 git add -A
-git commit -m "lotto E: release v1.2.0, README, preview assets, CI OTA bundle e installer"
+git commit -m "lotto F: immagine Buildroot STM32MP157F-DK2, Wi-Fi brcmfmac a moduli, OTA con codice di sicurezza, pesi font app e rifiniture"
 
-# Facoltativo per pubblicare la release:
+# Facoltativo per pubblicare la release completa su GitHub:
+# git push origin main
 # git tag -a v1.2.0 -m "Desk Panel MP157 v1.2.0"
-# git push origin main --tags
+# git push origin v1.2.0
+# La CI (.github/workflows/build.yml) crea da sola la release con installer e firmware ARM.
+# Quando la CI ha finito, si aggiunge lo zip Buildroot (compilato SENZA -WifiSsid/-WifiPsk, sezione 7.1):
+# gh release upload v1.2.0 buildroot/dist/DeskPanel-MP157-Buildroot-v1.2.0.zip
 ```
 
 #### Checklist di verifica dal vivo (PC Windows + STM32MP157F-DK2)
@@ -493,14 +511,41 @@ git commit -m "lotto E: release v1.2.0, README, preview assets, CI OTA bundle e 
    ```sh
    ssh root@<IP_BOARD> 'uname -a; free -m; cat /sys/class/thermal/thermal_zone0/temp; top -b -n 2 -d 3 -p $(pidof desk_panel); journalctl -u desk-panel.service -n 50 --no-pager'
    ```
+   Su **Buildroot** non c'è `journalctl` né `top -p`: `ssh root@<IP_BOARD> 'uname -a; free -m; cat /sys/class/thermal/thermal_zone0/temp; top -b -n 2 -d 3 | head -15; grep desk_panel /var/log/messages | tail -50'`
    - Criteri sezione 10: `desk_panel` sotto il **30%** medio di un core CPU a 2 agg./s e sotto i **50 MB** di RAM; riconnessione automatica dopo disconnessione/riconnessione del PC.
 
-### Lotto F — Buildroot (dopo la release)
+### Lotto F — Buildroot (immagine minima per release v1.2.0)
 
-- Base: Bootlin `buildroot-external-st`, configurazione per STM32MP157F-DK2.
-- Serve: kernel con driver display DSI (pannello Orisetech OTM8009A) e DRM, touch, Wi-Fi (`brcmfmac` + firmware), systemd o BusyBox init, `wpa_supplicant`, SSH (dropbear), il nostro `desk_panel` con avvio automatico.
-- Obiettivi: niente logo ST (U-Boot e kernel), avvio in pochi secondi, RAM minima.
-- Prima compilazione lunga (1-2 ore in WSL). Va su una **seconda partizione/SD o con backup** della SanDisk attuale: OpenSTLinux deve restare recuperabile.
+- Base: Bootlin `buildroot` + `buildroot-external-st` sul ramo LTS `st/2025.02.12`.
+- Configurazione: albero `BR2_EXTERNAL` dedicato in `buildroot/` (`desk_panel_stm32mp157f_dk2_defconfig`, `uboot.fragment`, `linux.fragment`, `rootfs-overlay/`, `post-build.sh`) + script di build `scripts/build-buildroot.ps1`.
+- Stack software: TF-A `v2.10-stm32mp-r3`, OP-TEE `4.0.0-stm32mp-r3`, U-Boot `v2023.10-stm32mp-r3` (`CONFIG_BOOTDELAY=0`, `CONFIG_VIDEO` / `CONFIG_FDT_SIMPLEFB` / `SPLASH_SCREEN` disattivati), Linux `v6.6-stm32mp-r3` (`# CONFIG_LOGO is not set`, DRM/KMS + DSI + `OTM8009A` + touch `FT5X06`/`Goodix` + `gpio-keys` + `brcmfmac` + sensore termico STM32), BusyBox + `eudev`, `wpa_supplicant` + firmware Murata `CYW43430`/`1DX`, Dropbear (`-B`, SSH/SFTP senza password in LAN), console seriale `ttySTM0` `115200`.
+- Avvio Desk Panel: `/etc/init.d/S20desk-panel` parte subito dopo `eudev` con supervisione automatica (respawn per *Riavvia pannello* e OTA) e rete non bloccante (`/etc/init.d/S41wifi`).
+- Compatibilità dual-OS su `settings.c` (`Buildroot <kver>` vs `OpenSTLinux <kver>`), `setup_wifi.sh` e `deploy-board.ps1`.
+
+**Stato Lotto F (4 dicembre): build completata e verificata in WSL.**
+- [verificato in WSL] `.\scripts\build-buildroot.ps1` completato con exit `0`: rootfs target **`60 MB`** non compressi (`sdcard.img` `203 MB`, archivio `buildroot/dist/DeskPanel-MP157-Buildroot-v1.2.0.zip` **`29.363.124` byte (~28 MB)**).
+- [verificato in WSL] verificati in `output-dk2/images` e `output-dk2/target`: `ALL_FLASH_FILES_OK=1` (`flash.tsv` + `tf-a-stm32mp157_usb.stm32` + `fip-stm32mp157_usb.bin` + `sdcard.img`), `BINARY_MATCH=1` per `/home/root/desk_panel/desk_panel`, `# CONFIG_LOGO is not set`, `extlinux.conf` con `quiet logo.nologo vt.global_cursor_default=0`, firmware `brcmfmac43430-sdio.*` (incl. `st,stm32mp157f-dk2.txt`) e `sftp-server`.
+- [verificato sul PC] ricompilati senza warning simulatore Win32, binario ARM statico e `installer/DeskPanel_Setup.exe` (`7.746.186` byte) con rilevamento OS duale (`Buildroot` / `OpenSTLinux`).
+
+**Correzioni del 4 dicembre (prima prova sulla board).** Con la prima immagine `wlan0` non esisteva: `brcmfmac`, `cfg80211` e `mac80211` erano compilati dentro il kernel (`=y` in `linux.fragment`), quindi cercavano il firmware a 0,87 s, prima del mount della rootfs (`Direct firmware load ... failed with error -2`, anche per `regulatory.db`). Il firmware era presente nell'immagine: era sbagliato il momento.
+- `linux.fragment`: `CONFIG_CFG80211=m`, `CONFIG_MAC80211=m`, `CONFIG_BRCMFMAC=m` (udev li carica dopo il mount); `S41wifi` fa anche `modprobe brcmfmac`.
+- `scripts/build-buildroot.ps1`: se `linux.fragment` cambia (impronta sha256 in `output-dk2/.dp_linux_fragment.sha256`) esegue da solo `linux-dirclean`, perché Buildroot non ricompila il kernel quando cambia il fragment. SSID e password passano a WSL in base64 (caratteri come `$`, `"` o la backtick nella password non rompono più lo script).
+- `post-build.sh`: `wpa_passphrase` non esiste in WSL; la chiave PSK (PBKDF2-SHA1, 4096 iterazioni) si calcola con `/usr/bin/python3`, con un'implementazione di riserva perché il `python3` di Buildroot (primo nel `PATH`) non ha `hashlib.pbkdf2_hmac`. Nell'immagine finisce solo la chiave, non la password.
+- [verificato in test] chiave identica al vettore IEEE 802.11i (`password`/`IEEE`) con e senza `pbkdf2_hmac`; password con caratteri speciali; password corta rifiutata.
+- [verificato sulla board, 4 dicembre] `lsmod`: `brcmfmac`, `brcmutil`, `cfg80211`; dmesg: `Firmware: BCM43430/1 ... version 7.45.98.125`; `wlan0` con `192.168.1.135`. L'avviso `no txcap_blob available (err=-2)` è innocuo (file facoltativo).
+
+#### Flash immagine Buildroot su STM32MP157F-DK2 (senza toccare la SD originale ST)
+1. Imposta `SW1` su **`OFF / OFF`**, collega alimentazione su **`CN6`** e cavo dati su **`CN7`** (scheda SD personale **SanDisk 32 GB** inserita).
+2. In **STM32CubeProgrammer** (USB → **Refresh** → **Connect**, verificare `DFU in HS Mode`):
+   - **Open file**: `buildroot\dist\flashlayout\flash.tsv`
+   - **Binaries path**: `...\buildroot\dist\flashlayout`
+   - Premi **Download**.
+3. Rimetti `SW1` su **`ON / ON`** e riavvia la board.
+4. Solo al primo avvio (da seriale `CN11` a `115200`), imposta il Wi-Fi:
+   ```sh
+   /home/root/desk_panel/setup_wifi.sh "Powerline 1" "PASSWORD_WIFI"
+   ```
+   *(In alternativa puoi rigenerare in locale un'immagine già con il Wi-Fi salvato eseguendo `.\scripts\build-buildroot.ps1 -WifiSsid "Powerline 1" -WifiPsk "PASSWORD_WIFI"`, credenziali mai salvate nella repo.)*
 
 ---
 

@@ -1,0 +1,82 @@
+#!/bin/sh
+# Avvio anticipato e supervisionato del Desk Panel MP157 su Buildroot.
+# Parte subito dopo eudev (/dev/dri/card0 e /dev/input/event*) cosi' il display 4"
+# si accende in pochi secondi mentre la rete Wi-Fi inizializza in parallelo.
+
+DAEMON_DIR="/home/root/desk_panel"
+DAEMON_BIN="$DAEMON_DIR/desk_panel"
+PID_FILE="/run/desk_panel.pid"
+SUP_PID_FILE="/run/desk_panel_sup.pid"
+STOP_FLAG="/run/desk_panel.stop"
+# Log: le righe passano a syslog (logger), che le scrive in /var/log/messages con rotazione
+# (BusyBox syslogd: 200 KB + 1 file vecchio). /var/log su Buildroot e' in RAM: un file
+# scritto direttamente crescerebbe senza limiti. Lettura: grep desk_panel /var/log/messages
+LOG_FIFO="/run/desk_panel.log.fifo"
+
+start() {
+    rm -f "$STOP_FLAG"
+    if [ -f "$SUP_PID_FILE" ] && kill -0 "$(cat "$SUP_PID_FILE" 2>/dev/null)" 2>/dev/null; then
+        echo "Desk Panel gia' attivo."
+        return 0
+    fi
+
+    [ -w /sys/class/graphics/fb0/blank ] && echo 0 > /sys/class/graphics/fb0/blank 2>/dev/null || true
+    [ -w /sys/class/graphics/fbcon/cursor_blink ] && echo 0 > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true
+    [ -w /dev/tty1 ] && printf '\033[9;0]\033[14;0]\033[?25l' > /dev/tty1 2>/dev/null || true
+
+    (
+        cd "$DAEMON_DIR" || exit 1
+        while [ ! -f "$STOP_FLAG" ]; do
+            w=0
+            while [ ! -e /dev/dri/card0 ] && [ ! -e /dev/fb0 ] && [ "$w" -lt 25 ]; do
+                sleep 0.2
+                w=$((w + 1))
+            done
+            [ -p "$LOG_FIFO" ] || { rm -f "$LOG_FIFO"; mkfifo -m 600 "$LOG_FIFO"; }
+            logger -t desk_panel <"$LOG_FIFO" &
+            "$DAEMON_BIN" >"$LOG_FIFO" 2>&1 &
+            cpid=$!
+            echo "$cpid" > "$PID_FILE"
+            wait "$cpid" || true
+            rm -f "$PID_FILE"
+            [ -f "$STOP_FLAG" ] && break
+            sleep 1
+        done
+    ) </dev/null >/dev/null 2>&1 &
+    echo $! > "$SUP_PID_FILE"
+    echo "Desk Panel avviato."
+}
+
+stop() {
+    touch "$STOP_FLAG"
+    if [ -f "$SUP_PID_FILE" ]; then
+        kill "$(cat "$SUP_PID_FILE" 2>/dev/null)" 2>/dev/null || true
+        rm -f "$SUP_PID_FILE"
+    fi
+    if [ -f "$PID_FILE" ]; then
+        kill "$(cat "$PID_FILE" 2>/dev/null)" 2>/dev/null || true
+        rm -f "$PID_FILE"
+    fi
+    killall desk_panel 2>/dev/null || true
+    sleep 1
+    echo "Desk Panel fermato."
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart|reload) stop; start ;;
+    status)
+        if pidof desk_panel >/dev/null 2>&1; then
+            echo "desk_panel attivo (pid $(pidof desk_panel))"
+            exit 0
+        else
+            echo "desk_panel fermo"
+            exit 3
+        fi
+        ;;
+    *)
+        echo "Uso: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac

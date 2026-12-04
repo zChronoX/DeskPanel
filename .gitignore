@@ -1,3 +1,9 @@
+# Buildroot custom image outputs (keep buildroot/ configs tracked)
+buildroot/dist/
+buildroot/output/
+*.img
+*.bmap
+
 # ST OpenSTLinux Starter Package & local flash images (large local binaries)
 Starter Package/
 *.tsv
