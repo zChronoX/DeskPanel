@@ -20,6 +20,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Bin      = Join-Path $RepoRoot "firmware\dist\desk_panel"
 $RunSh    = Join-Path $RepoRoot "firmware\scripts\run_board.sh"
 $WifiSh   = Join-Path $RepoRoot "firmware\scripts\setup_wifi.sh"
+$SplashSh = Join-Path $RepoRoot "firmware\scripts\toggle_st_splash.sh"
 $SvcFile  = Join-Path $RepoRoot "firmware\scripts\desk-panel.service"
 
 if (-not (Test-Path $Bin)) {
@@ -34,11 +35,11 @@ Write-Host "[Deploy] Arresto del Desk Panel in esecuzione..." -ForegroundColor C
 ssh "$User@$BoardIp" "systemctl stop desk-panel.service 2>/dev/null; killall desk_panel 2>/dev/null; sleep 1; true"
 
 Write-Host "[Deploy] Copia firmware e script di sistema..." -ForegroundColor Cyan
-scp $Bin $RunSh $WifiSh $SvcFile "$User@${BoardIp}:$RemoteDir/"
+scp $Bin $RunSh $WifiSh $SplashSh $SvcFile "$User@${BoardIp}:$RemoteDir/"
 if ($LASTEXITCODE -ne 0) {
     Write-Error "Copia sulla board non riuscita: interrompo il deploy (il binario sulla board non e' stato aggiornato)."
 }
-ssh "$User@$BoardIp" "sed -i 's/\r$//' $RemoteDir/run_board.sh $RemoteDir/setup_wifi.sh $RemoteDir/desk-panel.service && chmod +x $RemoteDir/desk_panel $RemoteDir/run_board.sh $RemoteDir/setup_wifi.sh"
+ssh "$User@$BoardIp" "sed -i 's/\r$//' $RemoteDir/run_board.sh $RemoteDir/setup_wifi.sh $RemoteDir/toggle_st_splash.sh $RemoteDir/desk-panel.service && chmod +x $RemoteDir/desk_panel $RemoteDir/run_board.sh $RemoteDir/setup_wifi.sh $RemoteDir/toggle_st_splash.sh"
 
 if ($InstallService) {
     Write-Host "[Deploy] Registrazione servizio systemd desk-panel.service..." -ForegroundColor Cyan

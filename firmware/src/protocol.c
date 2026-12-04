@@ -388,16 +388,38 @@ bool dp_parse_metrics_json(const char *line, dp_metrics_t *out)
     if (extract_subobject(start, end, "weather", &s0, &s1)) {
         m.has_weather = read_float_field(s0, s1, "temp", &m.weather_temp);
         read_string_field(s0, s1, "city", m.weather_city, sizeof(m.weather_city));
+        m.has_weather_feels = read_float_field(s0, s1, "feels", &m.weather_feels);
         read_int_field(s0, s1, "code", &m.weather_code);
+        read_bool_field(s0, s1, "is_night", &m.weather_is_night);
         read_int_field(s0, s1, "hum", &m.weather_hum);
         read_float_field(s0, s1, "wind_kmh", &m.weather_wind_kmh);
+        read_string_field(s0, s1, "wind_dir", m.weather_wind_dir, sizeof(m.weather_wind_dir));
+        read_int_field(s0, s1, "precip_pct", &m.weather_precip_pct);
+        read_string_field(s0, s1, "sunrise", m.weather_sunrise, sizeof(m.weather_sunrise));
+        read_string_field(s0, s1, "sunset", m.weather_sunset, sizeof(m.weather_sunset));
         read_float_field(s0, s1, "hi", &m.weather_hi);
         read_float_field(s0, s1, "lo", &m.weather_lo);
+
+        const char *h0 = NULL, *h1 = NULL;
+        if (extract_subarray(s0, s1, "hourly", &h0, &h1)) {
+            const char *cur = h0 + 1;
+            const char *o0 = NULL, *o1 = NULL;
+            while (m.weather_hours_cnt < DP_WEATHER_MAX_HOURS && next_object_in_array(&cur, h1, &o0, &o1)) {
+                dp_weather_hour_t *hr = &m.weather_hours[m.weather_hours_cnt];
+                if (read_int_field(o0, o1, "hour", &hr->hour) &&
+                    read_int_field(o0, o1, "temp", &hr->temp)) {
+                    read_int_field(o0, o1, "code", &hr->code);
+                    read_bool_field(o0, o1, "night", &hr->night);
+                    m.weather_hours_cnt++;
+                }
+            }
+        }
 
         int n_w = read_int_array(s0, s1, "d_wday", m.weather_d_wday, DP_WEATHER_MAX_DAYS);
         int n_c = read_int_array(s0, s1, "d_code", m.weather_d_code, DP_WEATHER_MAX_DAYS);
         int n_h = read_int_array(s0, s1, "d_hi",   m.weather_d_hi,   DP_WEATHER_MAX_DAYS);
         int n_l = read_int_array(s0, s1, "d_lo",   m.weather_d_lo,   DP_WEATHER_MAX_DAYS);
+        read_int_array(s0, s1, "d_pop", m.weather_d_pop, DP_WEATHER_MAX_DAYS);
         int cnt = n_w;
         if (n_c < cnt) cnt = n_c;
         if (n_h < cnt) cnt = n_h;
@@ -427,6 +449,8 @@ bool dp_parse_metrics_json(const char *line, dp_metrics_t *out)
             if (read_string_field(o0, o1, "id", sc->id, sizeof(sc->id))) {
                 read_string_field(o0, o1, "title", sc->title, sizeof(sc->title));
                 read_string_field(o0, o1, "sub", sc->sub, sizeof(sc->sub));
+                read_string_field(o0, o1, "icon", sc->icon, sizeof(sc->icon));
+                read_bool_field(o0, o1, "active", &sc->active);
                 m.shortcut_cnt++;
             }
         }

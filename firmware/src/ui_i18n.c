@@ -62,10 +62,26 @@ static const char *const k_strings[STR_COUNT][2] = {
     [STR_DETAIL_CLOCK]         = {"Frequenza Core",             "Core Clock"},
     [STR_DETAIL_FAN]           = {"Ventola GPU",                "GPU Fan"},
     [STR_DETAIL_MIN_MAX]       = {"Min %d%% · Media %d%% · Picco %d%%", "Min %d%% · Avg %d%% · Peak %d%%"},
-    [STR_BACK_SHORT]           = {"← Home",                     "← Home"},
+    [STR_BACK_SHORT]           = {"Home",                       "Home"},
     [STR_OSD_MUTE_ON]          = {"Audio Master · MUTO",        "Master Audio · MUTED"},
     [STR_OSD_MUTE_OFF]         = {"Audio Master · ATTIVO",      "Master Audio · ON"},
     [STR_OSD_AMBIENT]          = {"StandBy attivo · USER2 per buio", "StandBy active · USER2 screen off"},
+
+    [STR_MUSIC_PLAYING_HDR]    = {"IN RIPRODUZIONE",            "NOW PLAYING"},
+    [STR_WEATHER_NOW]          = {"ADESSO",                     "NOW"},
+    [STR_WEATHER_FEELS]        = {"Percepita",                  "Feels like"},
+    [STR_WEATHER_RAIN]         = {"PIOGGIA",                    "RAIN"},
+    [STR_WEATHER_SUN]          = {"ALBA · TRAMONTO",            "SUNRISE · SUNSET"},
+    [STR_WEATHER_HOURLY_HDR]   = {"PROSSIME ORE",               "NEXT HOURS"},
+    [STR_WEATHER_5DAYS_HDR]    = {"PROSSIMI 5 GIORNI",          "NEXT 5 DAYS"},
+    [STR_WEATHER_NOW_SLOT]     = {"Ora",                        "Now"},
+    [STR_SHORTCUTS_EDIT]       = {"Modifica",                   "Edit"},
+    [STR_AUDIO_DECK_HDR]       = {"Audio deck",                 "Audio deck"},
+    [STR_AUDIO_MUTE_LBL]       = {"Muto",                       "Muted"},
+    [STR_AUDIO_ACTIVE_LBL]     = {"Attivo",                     "Active"},
+    [STR_AMBIENT_WEATHER]      = {"METEO",                      "WEATHER"},
+    [STR_AMBIENT_PLAYING]      = {"IN ASCOLTO",                 "NOW PLAYING"},
+    [STR_AMBIENT_PC]           = {"PC",                         "PC"},
 };
 
 static const char *const k_giorni_it[7] = {
@@ -73,6 +89,12 @@ static const char *const k_giorni_it[7] = {
 };
 static const char *const k_giorni_en[7] = {
     "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
+};
+static const char *const k_giorni_short_it[7] = {
+    "Dom", "Lun", "Mar", "Mer", "Gio", "Ven", "Sab"
+};
+static const char *const k_giorni_short_en[7] = {
+    "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
 };
 
 static const char *const k_mesi_it[12] = {
@@ -99,6 +121,14 @@ const char *dp_wday_name(int wday)
         return "";
     }
     return (dp_settings_get()->lang == DP_LANG_EN) ? k_giorni_en[wday] : k_giorni_it[wday];
+}
+
+const char *dp_wday_short(int wday)
+{
+    if (wday < 0 || wday >= 7) {
+        return "";
+    }
+    return (dp_settings_get()->lang == DP_LANG_EN) ? k_giorni_short_en[wday] : k_giorni_short_it[wday];
 }
 
 const char *dp_accent_name(int accent_idx)

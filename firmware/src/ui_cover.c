@@ -228,7 +228,7 @@ static bool decode_jpeg_to_covers(const uint8_t *jpg, size_t jpg_len)
         return false;
     }
 
-    build_scaled_rounded(s_src_px, s_src_w, s_src_h, s_big_px, DP_COVER_BIG_SZ, 20.0f, true);
+    build_scaled_rounded(s_src_px, s_src_w, s_src_h, s_big_px, DP_COVER_BIG_SZ, 18.0f, true);
     build_scaled_rounded(s_src_px, s_src_w, s_src_h, s_mini_px, DP_COVER_MINI_SZ, 12.0f, false);
 
     lv_image_cache_drop(&s_big_dsc);
@@ -260,7 +260,7 @@ static void generate_demo_cover(void)
             s_src_px[y * sz + x] = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
         }
     }
-    build_scaled_rounded(s_src_px, sz, sz, s_big_px, DP_COVER_BIG_SZ, 20.0f, true);
+    build_scaled_rounded(s_src_px, sz, sz, s_big_px, DP_COVER_BIG_SZ, 18.0f, true);
     build_scaled_rounded(s_src_px, sz, sz, s_mini_px, DP_COVER_MINI_SZ, 12.0f, false);
     lv_image_cache_drop(&s_big_dsc);
     lv_image_cache_drop(&s_mini_dsc);

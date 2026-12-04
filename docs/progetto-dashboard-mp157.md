@@ -1,7 +1,7 @@
 # Desk Panel MP157 — documento di progetto
 
 > Fonte di verità del progetto: cosa esiste, cosa è stato verificato, come si lavora e cosa resta da fare.
-> **Ultimo aggiornamento: 3 dicembre 2026 (sera, Lotto A).**
+> **Ultimo aggiornamento: 3 dicembre 2026 (notte, Lotto B).**
 >
 > **Per riprendere il lavoro in una nuova chat:** leggi le sezioni **0**, **1** e **8** (piano di lavoro), poi il resto quando serve.
 > Ogni affermazione è marcata come **[verificato]** (provato davvero, sulla board o con un test) oppure **[da verificare]**.
@@ -34,7 +34,7 @@
 
 **Metodo deciso il 3 dicembre:** Claude scrive i lotti A, B, C, D di fila verificando tutto quello che si può verificare senza board e senza Windows; l'utente fa **tutte le prove alla fine**, con una checklist. Le parti "non alla cieca" (B7, B8, verifica RTSS di C1) si scrivono comunque e si provano alla fine. Ogni lotto viene salvato come istantanea git (albero, non commit) e l'utente fa un commit per lotto con lo script della sezione 8.
 
-**Lotto A (3 dicembre): codice completato, da provare.** Dettagli e verifiche nella sezione 8.
+**Lotto A e Lotto B (3 dicembre): codice e build completati, da provare sulla board.** Dettagli e verifiche nella sezione 8.
 
 **Approvato e da implementare:** redesign dell'app PC, rifiniture della board, nuove feature (Gaming con FPS, muto microfono, seek, modalità notte, processi, pagina Board), correzioni tecniche, rimozione del logo ST, release su GitHub. Poi Buildroot. Dettagli nella sezione 8.
 
@@ -368,6 +368,22 @@ Da provare sulla board/PC reale: copertina e metadati su YouTube/Spotify; lista 
 | B6 | **Copertine piccole**: se la miniatura è sotto ~200 px, ingrandimento più morbido e qualità JPEG non sotto 70 per evitare blocchi | Lato agent (`media.rs`) |
 | B7 | **Tema scuro**: confrontare il blu sul pannello reale con le tavole e correggere i valori dello sfondo se serve | Foto prima/dopo |
 | B8 | **Togliere il logo ST** su OpenSTLinux: individuare e disattivare le unità splash (`systemctl list-unit-files \| grep -i splash`), controllare in `/boot` le immagini di splash di U-Boot (`splash*.bmp`) e rinominarle `.bak`, valutare `logo.nologo` nella riga di comando del kernel (file extlinux in `/boot`). **Ogni passo reversibile** e verificato sulla board prima del successivo | Rimozione completa con Buildroot (lotto F) |
+
+**Stato Lotto B (3 dicembre): codice completato.** Cosa è stato fatto:
+- B1: `GoogleSansFlex-Variable.ttf` + `OFL.txt` aggiunti in `assets/fonts/GoogleSansFlex/`; generate le istanze statiche 300/400/500 (`tnum` verificato) in `assets/fonts/` e `pc-agent/assets/fonts/`, rimosso `assets/fonts/Inter/`; aggiunti `num_64` e `num_96` in `ui_theme.h/c` e rigenerati 49 simboli A8 (`ic_sc_*`, `ic_wx_*`, `ic_arrow_*`).
+- B2: nomi canali Title-Case e filtro `system` inattivo in `audio.rs`; Audio deck con larghezze adattive (1..6 canali senza "LIBERO"), fader verticali a pillola con `%`/`Muto`, pulsanti muto con icona altoparlante.
+- B3: aggiunti campi `icon` e `active` agli shortcut (`config.rs`, `collectors.rs`, `protocol.h/c`); griglia Shortcuts ridisegnata con badge `42×42`, icone vettoriali A8 e pillola `Modifica`.
+- B4: campi estesi Open-Meteo (`feels`, `wind_dir`, `precip_pct`, `sunrise`, `sunset`, `hourly[]`); schermata Meteo ridisegnata con 4 tessere identiche `125×78`, 7 fasce `PROSSIME ORE` e 5 giorni con barre e pioggia %.
+- B5/B6: Musica a 2 card (`188×188` copertina) senza "Mi piace" né "Uscita"; upscaling morbido (`CatmullRom + blur(0.5)`) per copertine `< 200 px` con qualità JPEG `>= 70` (`60` solo come ripiego oltre `30 KB`).
+- B7: radiali blu notte approfonditi nel tema scuro; Orologio Ambient aggiornato con riepilogo laterale (`METEO`, `IN ASCOLTO`, `PC`) e icone freccia A8 al posto di caratteri Unicode mancanti.
+- B8: script reversibile `firmware/scripts/toggle_st_splash.sh` (`hide` / `restore` per psplash, `splash*.bmp` e `logo.nologo` in extlinux) integrato con `-HideStSplash` in `scripts/deploy-board.ps1`.
+
+Verifiche eseguite:
+- [verificato sul PC] `cargo test --locked` (15/15 test passati) e `cargo build --release --locked`, **0 warning**.
+- [verificato sul PC] simulatore Win32 (`cmake --build firmware/build`): **0 warning**, 0 warning LVGL in `--demo --dump-screenshots` e 6 schermate ispezionate visivamente.
+- [verificato in WSL] binario ARM statico `firmware/dist/desk_panel` (`1,2 MB`, `327/327`), **0 warning**.
+
+Da provare sulla board/PC reale: confronto visivo tema scuro e meteo/audio/musica dal vivo sulla STM32MP157F-DK2; esecuzione di `deploy-board.ps1 -HideStSplash` (o `toggle_st_splash.sh hide` via seriale/SSH).
 
 ### Lotto C — Nuove feature
 

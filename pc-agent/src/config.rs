@@ -20,6 +20,56 @@ pub struct ShortcutItem {
     pub sub: String,
     pub kind: String, // "url", "sys", "app"
     pub target: String,
+    #[serde(default)]
+    pub icon: String,
+}
+
+pub fn default_shortcut_icon(kind: &str, target: &str, title: &str) -> &'static str {
+    let low_t = target.to_ascii_lowercase();
+    let low_n = title.to_ascii_lowercase();
+    match kind {
+        "sys" => match target {
+            "mic_mute" => "mic",
+            "mute_master" => "vol",
+            "play_pause" | "next_track" => "play",
+            "screenclip" => "crop",
+            "lock_pc" => "lock",
+            "taskmgr" => "pulse",
+            "sound_win" => "gear",
+            _ => "gear",
+        },
+        "url" => {
+            if low_t.contains("discord") || low_n.contains("discord") || low_t.contains("slack") || low_t.contains("teams") {
+                "chat"
+            } else if low_t.contains("music.youtube") || low_t.contains("spotify") || low_n.contains("music") {
+                "music"
+            } else if low_t.contains("youtube") || low_t.contains("twitch") || low_t.contains("netflix") {
+                "video"
+            } else if low_t.contains("github") || low_t.contains("gitlab") {
+                "code"
+            } else {
+                "globe"
+            }
+        }
+        "app" => {
+            if low_t.contains("explorer") || low_n.contains("cartella") || low_n.contains("esplora") {
+                "folder"
+            } else if low_t.contains("steam") || low_t.contains("game") || low_n.contains("game") || low_n.contains("gioco") {
+                "gamepad"
+            } else if low_t.contains("code") || low_t.contains("devenv") || low_t.contains("idea") {
+                "code"
+            } else if low_t.contains("wt") || low_t.contains("cmd") || low_t.contains("powershell") {
+                "terminal"
+            } else if low_t.contains("spotify") {
+                "music"
+            } else if low_t.contains("discord") {
+                "chat"
+            } else {
+                "display"
+            }
+        }
+        _ => "globe",
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,14 +149,14 @@ fn default_interval() -> f64 {
 
 pub fn default_shortcuts() -> Vec<ShortcutItem> {
     vec![
-        ShortcutItem { id: "sc_1".into(), title: "Discord".into(),       sub: "CHROME".into(),  kind: "url".into(), target: "https://discord.com/app".into() },
-        ShortcutItem { id: "sc_2".into(), title: "Reddit".into(),        sub: "CHROME".into(),  kind: "url".into(), target: "https://www.reddit.com".into() },
-        ShortcutItem { id: "sc_3".into(), title: "YouTube Music".into(), sub: "CHROME".into(),  kind: "url".into(), target: "https://music.youtube.com".into() },
-        ShortcutItem { id: "sc_4".into(), title: "YouTube".into(),       sub: "CHROME".into(),  kind: "url".into(), target: "https://www.youtube.com".into() },
-        ShortcutItem { id: "sc_5".into(), title: "GitHub".into(),        sub: "CHROME".into(),  kind: "url".into(), target: "https://github.com".into() },
-        ShortcutItem { id: "sc_6".into(), title: "Muto Audio".into(),    sub: "SISTEMA".into(), kind: "sys".into(), target: "mute_master".into() },
-        ShortcutItem { id: "sc_7".into(), title: "Screenshot".into(),    sub: "SISTEMA".into(), kind: "sys".into(), target: "screenclip".into() },
-        ShortcutItem { id: "sc_8".into(), title: "Blocca PC".into(),     sub: "SISTEMA".into(), kind: "sys".into(), target: "lock_pc".into() },
+        ShortcutItem { id: "sc_1".into(), title: "Discord".into(),       sub: "Chrome".into(),  kind: "url".into(), target: "https://discord.com/app".into(), icon: "chat".into() },
+        ShortcutItem { id: "sc_2".into(), title: "Reddit".into(),        sub: "Chrome".into(),  kind: "url".into(), target: "https://www.reddit.com".into(), icon: "globe".into() },
+        ShortcutItem { id: "sc_3".into(), title: "YouTube Music".into(), sub: "Chrome".into(),  kind: "url".into(), target: "https://music.youtube.com".into(), icon: "music".into() },
+        ShortcutItem { id: "sc_4".into(), title: "YouTube".into(),       sub: "Chrome".into(),  kind: "url".into(), target: "https://www.youtube.com".into(), icon: "video".into() },
+        ShortcutItem { id: "sc_5".into(), title: "GitHub".into(),        sub: "Chrome".into(),  kind: "url".into(), target: "https://github.com".into(), icon: "code".into() },
+        ShortcutItem { id: "sc_6".into(), title: "Muto Audio".into(),    sub: "Sistema".into(), kind: "sys".into(), target: "mute_master".into(), icon: "vol".into() },
+        ShortcutItem { id: "sc_7".into(), title: "Screenshot".into(),    sub: "Win + Shift + S".into(), kind: "sys".into(), target: "screenclip".into(), icon: "crop".into() },
+        ShortcutItem { id: "sc_8".into(), title: "Blocca PC".into(),     sub: "Win + L".into(), kind: "sys".into(), target: "lock_pc".into(), icon: "lock".into() },
     ]
 }
 
@@ -171,6 +221,11 @@ impl AgentConfig {
             item.id = format!("sc_{}", i + 1);
             item.title = item.title.chars().take(28).collect();
             item.sub = item.sub.chars().take(18).collect();
+            if item.icon.trim().is_empty() {
+                item.icon = default_shortcut_icon(&item.kind, &item.target, &item.title).to_string();
+            } else {
+                item.icon = item.icon.trim().to_ascii_lowercase().chars().take(15).collect();
+            }
         }
         while self.shortcuts.len() < 8 {
             let idx = self.shortcuts.len();

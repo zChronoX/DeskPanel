@@ -19,7 +19,7 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 use crate::media_meta::{clean_artist, clean_title, hash_bytes, CoverTracker, CoverVerdict};
 
-const COVER_SIZE: u32 = 310;
+const COVER_SIZE: u32 = 188;
 const FILETIME_UNIX_DIFF_100NS: i64 = 116_444_736_000_000_000;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -207,16 +207,30 @@ fn process_cover_bytes(raw: &[u8]) -> Option<(String, [u8; 3])> {
     let top = (h - side) / 2;
     let sq = image::imageops::crop_imm(&rgb_img, left, top, side, side).to_image();
     let dom = dominant_rgb(&sq);
-    let resized = image::imageops::resize(&sq, COVER_SIZE, COVER_SIZE, FilterType::Lanczos3);
+    let small_src = side < 200;
+    let resized = if small_src {
+        // Miniature YouTube piccole (< 200 px): ingrandimento morbido per evitare blocchetti
+        let up = image::imageops::resize(&sq, COVER_SIZE, COVER_SIZE, FilterType::CatmullRom);
+        image::imageops::blur(&up, 0.5)
+    } else {
+        image::imageops::resize(&sq, COVER_SIZE, COVER_SIZE, FilterType::Lanczos3)
+    };
 
     let mut jpg_bytes = Vec::new();
-    for qual in [80u8, 68, 56] {
+    let quals: [u8; 3] = if small_src { [84, 76, 70] } else { [82, 75, 70] };
+    for qual in quals {
         jpg_bytes.clear();
         let mut cur = Cursor::new(&mut jpg_bytes);
         let mut enc = JpegEncoder::new_with_quality(&mut cur, qual);
-        if enc.encode_image(&resized).is_ok() && (jpg_bytes.len() <= 23_000 || qual == 56) {
+        if enc.encode_image(&resized).is_ok() && (jpg_bytes.len() <= 24_000 || qual == 70) {
             break;
         }
+    }
+    if jpg_bytes.len() > 30_000 {
+        jpg_bytes.clear();
+        let mut cur = Cursor::new(&mut jpg_bytes);
+        let mut enc = JpegEncoder::new_with_quality(&mut cur, 60);
+        let _ = enc.encode_image(&resized);
     }
     if jpg_bytes.is_empty() {
         return None;
@@ -464,5 +478,40 @@ impl MediaWatcher {
             vol: None,
             mute: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_test_png(w: u32, h: u32) -> Vec<u8> {
+        let mut img = RgbImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                img.put_pixel(
+                    x,
+                    y,
+                    image::Rgb([((x * 7) % 255) as u8, ((y * 11) % 255) as u8, 140]),
+                );
+            }
+        }
+        let mut out = Vec::new();
+        let mut cur = Cursor::new(&mut out);
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut cur, image::ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    #[test]
+    fn small_and_large_covers_encode_within_budget() {
+        for (w, h) in [(120, 90), (600, 600)] {
+            let png = make_test_png(w, h);
+            let (b64, _rgb) = process_cover_bytes(&png).unwrap();
+            let jpg = base64::engine::general_purpose::STANDARD.decode(&b64).unwrap();
+            assert!(jpg.starts_with(&[0xFF, 0xD8]));
+            assert!(jpg.len() < 32768, "jpeg troppo grande: {}", jpg.len());
+        }
     }
 }

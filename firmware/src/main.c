@@ -492,6 +492,29 @@ int main(int argc, char **argv)
         save_snapshot_bmp(path);
 
         dp_ui_shell_set_theme(DP_THEME_LIGHT);
+        dp_ui_shell_show_screen(DP_SCREEN_WEATHER);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_weather_light.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_DARK);
+        dp_ui_shell_show_screen(DP_SCREEN_SHORTCUTS);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_shortcuts_dark.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_LIGHT);
+        dp_ui_shell_show_screen(DP_SCREEN_AUDIO);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_audio_light.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_show_screen(DP_SCREEN_AMBIENT);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_ambient.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_LIGHT);
         dp_ui_shell_open_detail(false);
         lv_refr_now(NULL);
         snprintf(path, sizeof(path), "%s/p4_cpu_detail_light.bmp", dump_dir);

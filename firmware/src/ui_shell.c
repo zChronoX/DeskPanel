@@ -32,7 +32,7 @@ typedef struct {
     lv_obj_t *dock_pills[DP_DOCK_COUNT];
     lv_obj_t *dock_imgs[DP_DOCK_COUNT];
 
-    /* Schermata 1: Musica + controllo volume integrato */
+    /* Schermata 1: Musica + controllo volume in card separata */
     lv_obj_t *music_card;
     lv_obj_t *music_hdr;
     lv_obj_t *music_art;
@@ -46,14 +46,20 @@ typedef struct {
     lv_obj_t *music_play_bg;
     lv_obj_t *music_play_img;
     lv_obj_t *music_next_img;
-    lv_obj_t *music_vol_div;
-    lv_obj_t *music_vol_mute_btn;
-    lv_obj_t *music_vol_mute_bg;
-    lv_obj_t *music_vol_mute_img;
+    lv_obj_t *music_vol_card;
     lv_obj_t *music_vol_hdr;
     lv_obj_t *music_vol_val;
+    lv_obj_t *music_vol_pct;
+    lv_obj_t *music_vol_minus_btn;
+    lv_obj_t *music_vol_minus_lbl;
+    lv_obj_t *music_vol_plus_btn;
+    lv_obj_t *music_vol_plus_lbl;
     lv_obj_t *music_vol_slider;
+    lv_obj_t *music_vol_mute_btn;
+    lv_obj_t *music_vol_mute_img;
+    lv_obj_t *music_vol_mute_lbl;
     char      music_vol_id[24];
+    int       music_vol_cur;
     bool      music_vol_muted;
     uint32_t  music_vol_lock_ms;
     uint32_t  music_vol_last_tx_ms;
@@ -62,13 +68,26 @@ typedef struct {
     lv_obj_t *weather_main;
     lv_obj_t *weather_hdr;
     lv_obj_t *weather_temp;
+    lv_obj_t *weather_icon;
     lv_obj_t *weather_desc;
     lv_obj_t *weather_sub;
+    lv_obj_t *weather_tiles[4];
+    lv_obj_t *weather_tile_hdrs[4];
+    lv_obj_t *weather_tile_vals[4];
+    lv_obj_t *weather_hourly_card;
+    lv_obj_t *weather_hourly_hdr;
+    lv_obj_t *weather_hr_time[DP_WEATHER_MAX_HOURS];
+    lv_obj_t *weather_hr_icon[DP_WEATHER_MAX_HOURS];
+    lv_obj_t *weather_hr_temp[DP_WEATHER_MAX_HOURS];
     lv_obj_t *weather_days;
     lv_obj_t *weather_days_hdr;
     lv_obj_t *weather_day_lbls[DP_WEATHER_MAX_DAYS];
-    lv_obj_t *weather_day_conds[DP_WEATHER_MAX_DAYS];
-    lv_obj_t *weather_day_vals[DP_WEATHER_MAX_DAYS];
+    lv_obj_t *weather_day_icons[DP_WEATHER_MAX_DAYS];
+    lv_obj_t *weather_day_los[DP_WEATHER_MAX_DAYS];
+    lv_obj_t *weather_day_bar_bg[DP_WEATHER_MAX_DAYS];
+    lv_obj_t *weather_day_bar_fg[DP_WEATHER_MAX_DAYS];
+    lv_obj_t *weather_day_his[DP_WEATHER_MAX_DAYS];
+    lv_obj_t *weather_day_pops[DP_WEATHER_MAX_DAYS];
 
     /* Schermata 3: Shortcuts configurabili da PC */
     lv_obj_t *sc_hdr;
@@ -76,17 +95,24 @@ typedef struct {
     lv_obj_t *sc_lbl_web;
     lv_obj_t *sc_tiles[DP_SHORTCUT_MAX];
     lv_obj_t *sc_badges[DP_SHORTCUT_MAX];
+    lv_obj_t *sc_icons[DP_SHORTCUT_MAX];
     lv_obj_t *sc_subs[DP_SHORTCUT_MAX];
     lv_obj_t *sc_titles[DP_SHORTCUT_MAX];
     char      sc_ids[DP_SHORTCUT_MAX][16];
+    char      sc_icon_names[DP_SHORTCUT_MAX][16];
+    bool      sc_active[DP_SHORTCUT_MAX];
 
     /* Schermata 4: Audio deck live (CoreAudio per-app) */
+    lv_obj_t *audio_hdr;
     lv_obj_t *audio_cards[DP_AUDIO_MAX_CH];
+    lv_obj_t *audio_badges[DP_AUDIO_MAX_CH];
+    lv_obj_t *audio_badge_lbls[DP_AUDIO_MAX_CH];
     lv_obj_t *audio_names[DP_AUDIO_MAX_CH];
     lv_obj_t *audio_vals[DP_AUDIO_MAX_CH];
     lv_obj_t *audio_sliders[DP_AUDIO_MAX_CH];
     lv_obj_t *audio_mutes[DP_AUDIO_MAX_CH];
-    lv_obj_t *audio_mute_lbls[DP_AUDIO_MAX_CH];
+    lv_obj_t *audio_mute_imgs[DP_AUDIO_MAX_CH];
+    int       audio_visible_cnt;
     char      audio_ids[DP_AUDIO_MAX_CH][24];
     bool      audio_active[DP_AUDIO_MAX_CH];
     bool      audio_muted[DP_AUDIO_MAX_CH];
@@ -96,6 +122,16 @@ typedef struct {
     /* Schermata 5: Orologio ambient */
     lv_obj_t *amb_time;
     lv_obj_t *amb_date;
+    lv_obj_t *amb_div;
+    lv_obj_t *amb_wx_hdr;
+    lv_obj_t *amb_wx_icon;
+    lv_obj_t *amb_wx_temp;
+    lv_obj_t *amb_wx_sub;
+    lv_obj_t *amb_med_hdr;
+    lv_obj_t *amb_med_title;
+    lv_obj_t *amb_med_artist;
+    lv_obj_t *amb_pc_hdr;
+    lv_obj_t *amb_pc_val;
     lv_obj_t *amb_back_btn;
     lv_obj_t *amb_back_lbl;
 
@@ -222,6 +258,62 @@ static void refresh_audio_channel_style(int idx, const dp_palette_t *p);
 static void refresh_detail_view(void);
 static void update_effective_brightness(void);
 static void show_osd_toast(const char *msg);
+
+/* Helper che evita di marcare dirty i label quando il testo non e' cambiato (risparmio CPU) */
+static void set_label_if_diff(lv_obj_t *lbl, const char *txt)
+{
+    if (!lbl || !txt) {
+        return;
+    }
+    if (strcmp(lv_label_get_text(lbl), txt) != 0) {
+        lv_label_set_text(lbl, txt);
+    }
+}
+
+static const lv_image_dsc_t *shortcut_icon_for(const char *name, bool active)
+{
+    if (!name || !name[0]) return &ic_sc_globe;
+    if (strcmp(name, "mic") == 0) return active ? &ic_sc_mic_off : &ic_sc_mic;
+    if (strcmp(name, "chat") == 0) return &ic_sc_chat;
+    if (strcmp(name, "music") == 0) return &ic_sc_music;
+    if (strcmp(name, "video") == 0) return &ic_sc_video;
+    if (strcmp(name, "code") == 0) return &ic_sc_code;
+    if (strcmp(name, "vol") == 0) return &ic_sc_vol;
+    if (strcmp(name, "crop") == 0) return &ic_sc_crop;
+    if (strcmp(name, "lock") == 0) return &ic_sc_lock;
+    if (strcmp(name, "pulse") == 0) return &ic_sc_pulse;
+    if (strcmp(name, "folder") == 0) return &ic_sc_folder;
+    if (strcmp(name, "gamepad") == 0) return &ic_sc_gamepad;
+    if (strcmp(name, "display") == 0) return &ic_sc_display;
+    if (strcmp(name, "play") == 0) return &ic_sc_play;
+    if (strcmp(name, "terminal") == 0) return &ic_sc_terminal;
+    if (strcmp(name, "gear") == 0) return &ic_sc_gear;
+    return &ic_sc_globe;
+}
+
+static const lv_image_dsc_t *weather_icon_for(int code, bool night, bool large)
+{
+    if (code == 0 || code == 1) {
+        if (night) return large ? &ic_wx_moon_lg : &ic_wx_moon;
+        return large ? &ic_wx_sun_lg : &ic_wx_sun;
+    }
+    if (code == 2) {
+        return large ? &ic_wx_partly_lg : &ic_wx_partly;
+    }
+    if (code == 3 || code == 45 || code == 48) {
+        return large ? &ic_wx_cloud_lg : &ic_wx_cloud;
+    }
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+        return large ? &ic_wx_rain_lg : &ic_wx_rain;
+    }
+    if (code >= 71 && code <= 77) {
+        return large ? &ic_wx_snow_lg : &ic_wx_snow;
+    }
+    if (code >= 95) {
+        return large ? &ic_wx_storm_lg : &ic_wx_storm;
+    }
+    return large ? &ic_wx_cloud_lg : &ic_wx_cloud;
+}
 
 static void to_upper_ascii(const char *src, char *dst, size_t cap)
 {
@@ -489,9 +581,10 @@ static void on_music_vol_changed(lv_event_t *e)
 {
     lv_event_code_t code = lv_event_get_code(e);
     int val = lv_slider_get_value(g_sh.music_vol_slider);
+    g_sh.music_vol_cur = val;
     char buf[16];
-    snprintf(buf, sizeof(buf), "%d%%", val);
-    lv_label_set_text(g_sh.music_vol_val, buf);
+    snprintf(buf, sizeof(buf), "%d", val);
+    set_label_if_diff(g_sh.music_vol_val, buf);
 
     uint32_t now = lv_tick_get();
     g_sh.music_vol_lock_ms = now + 500;
@@ -499,6 +592,23 @@ static void on_music_vol_changed(lv_event_t *e)
         g_sh.music_vol_last_tx_ms = now;
         send_audio_vol_cmd(g_sh.music_vol_id[0] ? g_sh.music_vol_id : "master", val);
     }
+}
+
+static void on_music_vol_step_cb(lv_event_t *e)
+{
+    int delta = (int)(intptr_t)lv_event_get_user_data(e);
+    int val = g_sh.music_vol_cur + delta;
+    if (val < 0) val = 0;
+    if (val > 100) val = 100;
+    g_sh.music_vol_cur = val;
+    lv_slider_set_value(g_sh.music_vol_slider, val, LV_ANIM_OFF);
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%d", val);
+    set_label_if_diff(g_sh.music_vol_val, buf);
+    uint32_t now = lv_tick_get();
+    g_sh.music_vol_lock_ms = now + 500;
+    g_sh.music_vol_last_tx_ms = now;
+    send_audio_vol_cmd(g_sh.music_vol_id[0] ? g_sh.music_vol_id : "master", val);
 }
 
 static void on_music_vol_mute_cb(lv_event_t *e)
@@ -519,8 +629,12 @@ static void on_audio_slider_event(lv_event_t *e)
     lv_event_code_t code = lv_event_get_code(e);
     int val = lv_slider_get_value(g_sh.audio_sliders[idx]);
     char buf[16];
-    snprintf(buf, sizeof(buf), "%d%%", val);
-    lv_label_set_text(g_sh.audio_vals[idx], buf);
+    if (g_sh.audio_muted[idx]) {
+        snprintf(buf, sizeof(buf), "%s", dp_tr(STR_AUDIO_MUTE_LBL));
+    } else {
+        snprintf(buf, sizeof(buf), "%d%%", val);
+    }
+    set_label_if_diff(g_sh.audio_vals[idx], buf);
 
     uint32_t now = lv_tick_get();
     g_sh.audio_lock_ms[idx] = now + 500;
@@ -660,60 +774,62 @@ static void build_music_view(lv_obj_t *parent)
     g_sh.views[DP_SCREEN_MUSIC] = v;
 
     snprintf(g_sh.music_vol_id, sizeof(g_sh.music_vol_id), "master");
+    g_sh.music_vol_cur = 100;
 
+    /* Card sinistra: Brano, copertina, barra avanzamento e controlli */
     g_sh.music_card = lv_obj_create(v);
     lv_obj_set_pos(g_sh.music_card, 18, 16);
-    lv_obj_set_size(g_sh.music_card, 764, 382);
+    lv_obj_set_size(g_sh.music_card, 504, 382);
 
     g_sh.music_art = lv_obj_create(g_sh.music_card);
     lv_obj_remove_style_all(g_sh.music_art);
-    lv_obj_set_pos(g_sh.music_art, 36, 36);
-    lv_obj_set_size(g_sh.music_art, 310, 310);
-    lv_obj_set_style_radius(g_sh.music_art, 20, 0);
+    lv_obj_set_pos(g_sh.music_art, 28, 28);
+    lv_obj_set_size(g_sh.music_art, DP_COVER_BIG_SZ, DP_COVER_BIG_SZ);
+    lv_obj_set_style_radius(g_sh.music_art, 18, 0);
 
     g_sh.music_art_img = lv_image_create(g_sh.music_art);
     lv_image_set_src(g_sh.music_art_img, &ic_dock_music);
     lv_obj_center(g_sh.music_art_img);
 
     g_sh.music_hdr = lv_label_create(g_sh.music_card);
-    lv_label_set_text(g_sh.music_hdr, dp_tr(STR_MUSIC_SESSION_HDR));
-    lv_obj_set_pos(g_sh.music_hdr, 384, 36);
+    lv_label_set_text(g_sh.music_hdr, dp_tr(STR_MUSIC_PLAYING_HDR));
+    lv_obj_set_pos(g_sh.music_hdr, 236, 36);
 
     g_sh.music_title = lv_label_create(g_sh.music_card);
     lv_label_set_text(g_sh.music_title, dp_tr(STR_MUSIC_IDLE_TITLE));
     lv_obj_set_style_text_font(g_sh.music_title, f->num_24, 0);
-    lv_obj_set_width(g_sh.music_title, 344);
+    lv_obj_set_size(g_sh.music_title, 240, 64);
     lv_label_set_long_mode(g_sh.music_title, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(g_sh.music_title, 384, 64);
+    lv_obj_set_pos(g_sh.music_title, 236, 62);
 
     g_sh.music_artist = lv_label_create(g_sh.music_card);
     lv_label_set_text(g_sh.music_artist, dp_tr(STR_MUSIC_IDLE_ARTIST));
     lv_obj_set_style_text_font(g_sh.music_artist, f->med_14, 0);
-    lv_obj_set_width(g_sh.music_artist, 344);
+    lv_obj_set_width(g_sh.music_artist, 240);
     lv_label_set_long_mode(g_sh.music_artist, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(g_sh.music_artist, 384, 108);
+    lv_obj_set_pos(g_sh.music_artist, 236, 134);
 
     g_sh.music_bar = lv_bar_create(g_sh.music_card);
-    lv_obj_set_pos(g_sh.music_bar, 384, 156);
-    lv_obj_set_size(g_sh.music_bar, 340, 6);
+    lv_obj_set_pos(g_sh.music_bar, 28, 242);
+    lv_obj_set_size(g_sh.music_bar, 448, 6);
     lv_bar_set_range(g_sh.music_bar, 0, 1000);
     lv_bar_set_value(g_sh.music_bar, 0, LV_ANIM_OFF);
 
     g_sh.music_t_cur = lv_label_create(g_sh.music_card);
     lv_label_set_text(g_sh.music_t_cur, "0:00");
     lv_obj_set_style_text_font(g_sh.music_t_cur, f->reg_12, 0);
-    lv_obj_set_pos(g_sh.music_t_cur, 384, 170);
+    lv_obj_set_pos(g_sh.music_t_cur, 28, 256);
 
     g_sh.music_t_end = lv_label_create(g_sh.music_card);
     lv_label_set_text(g_sh.music_t_end, "0:00");
     lv_obj_set_style_text_font(g_sh.music_t_end, f->reg_12, 0);
-    lv_obj_set_width(g_sh.music_t_end, 60);
+    lv_obj_set_width(g_sh.music_t_end, 64);
     lv_obj_set_style_text_align(g_sh.music_t_end, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(g_sh.music_t_end, 664, 170);
+    lv_obj_set_pos(g_sh.music_t_end, 412, 256);
 
     lv_obj_t *prev = lv_obj_create(g_sh.music_card);
     lv_obj_remove_style_all(prev);
-    lv_obj_set_pos(prev, 462, 204);
+    lv_obj_set_pos(prev, 148, 298);
     lv_obj_set_size(prev, 54, 54);
     lv_obj_add_flag(prev, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(prev, on_music_prev_cb, LV_EVENT_CLICKED, NULL);
@@ -723,7 +839,7 @@ static void build_music_view(lv_obj_t *parent)
 
     g_sh.music_play_bg = lv_obj_create(g_sh.music_card);
     lv_obj_remove_style_all(g_sh.music_play_bg);
-    lv_obj_set_pos(g_sh.music_play_bg, 526, 200);
+    lv_obj_set_pos(g_sh.music_play_bg, 222, 294);
     lv_obj_set_size(g_sh.music_play_bg, 60, 60);
     lv_obj_set_style_radius(g_sh.music_play_bg, LV_RADIUS_CIRCLE, 0);
     lv_obj_add_flag(g_sh.music_play_bg, LV_OBJ_FLAG_CLICKABLE);
@@ -734,7 +850,7 @@ static void build_music_view(lv_obj_t *parent)
 
     lv_obj_t *next = lv_obj_create(g_sh.music_card);
     lv_obj_remove_style_all(next);
-    lv_obj_set_pos(next, 596, 204);
+    lv_obj_set_pos(next, 302, 298);
     lv_obj_set_size(next, 54, 54);
     lv_obj_add_flag(next, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(next, on_music_next_cb, LV_EVENT_CLICKED, NULL);
@@ -742,49 +858,88 @@ static void build_music_view(lv_obj_t *parent)
     lv_image_set_src(g_sh.music_next_img, &ic_media_next);
     lv_obj_center(g_sh.music_next_img);
 
-    /* Controllo volume integrato per l'app multimediale attiva (o Master) */
-    g_sh.music_vol_div = lv_obj_create(g_sh.music_card);
-    lv_obj_remove_style_all(g_sh.music_vol_div);
-    lv_obj_set_pos(g_sh.music_vol_div, 384, 276);
-    lv_obj_set_size(g_sh.music_vol_div, 340, 1);
+    /* Card destra: Volume app attiva / Master (niente "Mi piace", niente "Uscita") */
+    g_sh.music_vol_card = lv_obj_create(v);
+    lv_obj_set_pos(g_sh.music_vol_card, 534, 16);
+    lv_obj_set_size(g_sh.music_vol_card, 248, 382);
 
-    g_sh.music_vol_mute_btn = lv_obj_create(g_sh.music_card);
-    lv_obj_remove_style_all(g_sh.music_vol_mute_btn);
-    lv_obj_set_pos(g_sh.music_vol_mute_btn, 380, 294);
-    lv_obj_set_size(g_sh.music_vol_mute_btn, 44, 44);
-    lv_obj_add_flag(g_sh.music_vol_mute_btn, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(g_sh.music_vol_mute_btn, on_music_vol_mute_cb, LV_EVENT_CLICKED, NULL);
-
-    g_sh.music_vol_mute_bg = lv_obj_create(g_sh.music_vol_mute_btn);
-    lv_obj_remove_style_all(g_sh.music_vol_mute_bg);
-    lv_obj_set_size(g_sh.music_vol_mute_bg, 36, 36);
-    lv_obj_set_style_radius(g_sh.music_vol_mute_bg, 12, 0);
-    lv_obj_remove_flag(g_sh.music_vol_mute_bg, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_center(g_sh.music_vol_mute_bg);
-
-    g_sh.music_vol_mute_img = lv_image_create(g_sh.music_vol_mute_bg);
-    lv_image_set_src(g_sh.music_vol_mute_img, &ic_vol_high);
-    lv_obj_center(g_sh.music_vol_mute_img);
-
-    g_sh.music_vol_hdr = lv_label_create(g_sh.music_card);
+    g_sh.music_vol_hdr = lv_label_create(g_sh.music_vol_card);
     lv_label_set_text(g_sh.music_vol_hdr, "VOLUME · MASTER");
-    lv_obj_set_pos(g_sh.music_vol_hdr, 434, 295);
+    lv_obj_set_width(g_sh.music_vol_hdr, 200);
+    lv_label_set_long_mode(g_sh.music_vol_hdr, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.music_vol_hdr, 24, 24);
 
-    g_sh.music_vol_val = lv_label_create(g_sh.music_card);
-    lv_label_set_text(g_sh.music_vol_val, "100%");
-    lv_obj_set_style_text_font(g_sh.music_vol_val, f->reg_12, 0);
-    lv_obj_set_width(g_sh.music_vol_val, 60);
-    lv_obj_set_style_text_align(g_sh.music_vol_val, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(g_sh.music_vol_val, 664, 294);
+    lv_obj_t *vol_row = lv_obj_create(g_sh.music_vol_card);
+    lv_obj_remove_style_all(vol_row);
+    lv_obj_set_size(vol_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(vol_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(vol_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(vol_row, 3, 0);
+    lv_obj_align(vol_row, LV_ALIGN_TOP_MID, 0, 74);
 
-    g_sh.music_vol_slider = lv_slider_create(g_sh.music_card);
-    lv_obj_set_pos(g_sh.music_vol_slider, 436, 322);
-    lv_obj_set_size(g_sh.music_vol_slider, 286, 8);
+    g_sh.music_vol_val = lv_label_create(vol_row);
+    lv_label_set_text(g_sh.music_vol_val, "100");
+    lv_obj_set_style_text_font(g_sh.music_vol_val, f->num_64, 0);
+    lv_obj_set_style_text_letter_space(g_sh.music_vol_val, -2, 0);
+
+    g_sh.music_vol_pct = lv_label_create(vol_row);
+    lv_label_set_text(g_sh.music_vol_pct, "%");
+    lv_obj_set_style_text_font(g_sh.music_vol_pct, f->num_24, 0);
+    lv_obj_set_style_pad_bottom(g_sh.music_vol_pct, 10, 0);
+
+    g_sh.music_vol_minus_btn = lv_obj_create(g_sh.music_vol_card);
+    lv_obj_remove_style_all(g_sh.music_vol_minus_btn);
+    lv_obj_set_pos(g_sh.music_vol_minus_btn, 14, 174);
+    lv_obj_set_size(g_sh.music_vol_minus_btn, 44, 44);
+    lv_obj_add_flag(g_sh.music_vol_minus_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(g_sh.music_vol_minus_btn, on_music_vol_step_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-5);
+    g_sh.music_vol_minus_lbl = lv_label_create(g_sh.music_vol_minus_btn);
+    lv_label_set_text(g_sh.music_vol_minus_lbl, "−");
+    lv_obj_set_style_text_font(g_sh.music_vol_minus_lbl, f->num_24, 0);
+    lv_obj_center(g_sh.music_vol_minus_lbl);
+
+    g_sh.music_vol_slider = lv_slider_create(g_sh.music_vol_card);
+    lv_obj_set_pos(g_sh.music_vol_slider, 62, 192);
+    lv_obj_set_size(g_sh.music_vol_slider, 124, 8);
     lv_slider_set_range(g_sh.music_vol_slider, 0, 100);
     lv_slider_set_value(g_sh.music_vol_slider, 100, LV_ANIM_OFF);
     lv_obj_remove_flag(g_sh.music_vol_slider, LV_OBJ_FLAG_GESTURE_BUBBLE);
     lv_obj_add_event_cb(g_sh.music_vol_slider, on_music_vol_changed, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(g_sh.music_vol_slider, on_music_vol_changed, LV_EVENT_RELEASED, NULL);
+
+    g_sh.music_vol_plus_btn = lv_obj_create(g_sh.music_vol_card);
+    lv_obj_remove_style_all(g_sh.music_vol_plus_btn);
+    lv_obj_set_pos(g_sh.music_vol_plus_btn, 190, 174);
+    lv_obj_set_size(g_sh.music_vol_plus_btn, 44, 44);
+    lv_obj_add_flag(g_sh.music_vol_plus_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(g_sh.music_vol_plus_btn, on_music_vol_step_cb, LV_EVENT_CLICKED, (void *)(intptr_t)5);
+    g_sh.music_vol_plus_lbl = lv_label_create(g_sh.music_vol_plus_btn);
+    lv_label_set_text(g_sh.music_vol_plus_lbl, "+");
+    lv_obj_set_style_text_font(g_sh.music_vol_plus_lbl, f->num_24, 0);
+    lv_obj_center(g_sh.music_vol_plus_lbl);
+
+    g_sh.music_vol_mute_btn = lv_obj_create(g_sh.music_vol_card);
+    lv_obj_remove_style_all(g_sh.music_vol_mute_btn);
+    lv_obj_set_pos(g_sh.music_vol_mute_btn, 24, 304);
+    lv_obj_set_size(g_sh.music_vol_mute_btn, 200, 50);
+    lv_obj_set_style_radius(g_sh.music_vol_mute_btn, 18, 0);
+    lv_obj_add_flag(g_sh.music_vol_mute_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(g_sh.music_vol_mute_btn, on_music_vol_mute_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *m_row = lv_obj_create(g_sh.music_vol_mute_btn);
+    lv_obj_remove_style_all(m_row);
+    lv_obj_set_size(m_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(m_row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(m_row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(m_row, 8, 0);
+    lv_obj_remove_flag(m_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_center(m_row);
+
+    g_sh.music_vol_mute_img = lv_image_create(m_row);
+    lv_image_set_src(g_sh.music_vol_mute_img, &ic_vol_high);
+    g_sh.music_vol_mute_lbl = lv_label_create(m_row);
+    lv_label_set_text(g_sh.music_vol_mute_lbl, dp_tr(STR_ON));
+    lv_obj_set_style_text_font(g_sh.music_vol_mute_lbl, f->med_14, 0);
 }
 
 static void build_weather_view(lv_obj_t *parent)
@@ -796,56 +951,153 @@ static void build_weather_view(lv_obj_t *parent)
     lv_obj_remove_flag(v, LV_OBJ_FLAG_SCROLLABLE);
     g_sh.views[DP_SCREEN_WEATHER] = v;
 
+    /* Card sinistra: Meteo attuale + 4 sottotessere della stessa dimensione (125x78) */
     g_sh.weather_main = lv_obj_create(v);
     lv_obj_set_pos(g_sh.weather_main, 18, 16);
-    lv_obj_set_size(g_sh.weather_main, 326, 382);
+    lv_obj_set_size(g_sh.weather_main, 292, 382);
 
     g_sh.weather_hdr = lv_label_create(g_sh.weather_main);
-    lv_label_set_text(g_sh.weather_hdr, "METEO ATTUALE · CATANIA");
-    lv_obj_set_pos(g_sh.weather_hdr, 24, 22);
+    lv_label_set_text(g_sh.weather_hdr, "CATANIA · ADESSO");
+    lv_obj_set_width(g_sh.weather_hdr, 256);
+    lv_label_set_long_mode(g_sh.weather_hdr, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.weather_hdr, 18, 16);
 
     g_sh.weather_temp = lv_label_create(g_sh.weather_main);
     lv_label_set_text(g_sh.weather_temp, "—°");
-    lv_obj_set_style_text_font(g_sh.weather_temp, f->num_46, 0);
-    lv_obj_set_pos(g_sh.weather_temp, 24, 62);
+    lv_obj_set_style_text_font(g_sh.weather_temp, f->num_64, 0);
+    lv_obj_set_style_text_letter_space(g_sh.weather_temp, -2, 0);
+    lv_obj_set_pos(g_sh.weather_temp, 18, 40);
+
+    g_sh.weather_icon = lv_image_create(g_sh.weather_main);
+    lv_image_set_src(g_sh.weather_icon, &ic_wx_partly_lg);
+    lv_obj_set_pos(g_sh.weather_icon, 224, 54);
 
     g_sh.weather_desc = lv_label_create(g_sh.weather_main);
     lv_label_set_text(g_sh.weather_desc, "—");
     lv_obj_set_style_text_font(g_sh.weather_desc, f->med_14, 0);
-    lv_obj_set_pos(g_sh.weather_desc, 24, 130);
+    lv_obj_set_width(g_sh.weather_desc, 256);
+    lv_label_set_long_mode(g_sh.weather_desc, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.weather_desc, 18, 120);
 
     g_sh.weather_sub = lv_label_create(g_sh.weather_main);
     lv_label_set_text(g_sh.weather_sub, "Open-Meteo");
-    lv_obj_set_style_text_font(g_sh.weather_sub, f->reg_13, 0);
-    lv_obj_set_style_text_line_space(g_sh.weather_sub, 8, 0);
-    lv_obj_set_pos(g_sh.weather_sub, 24, 164);
+    lv_obj_set_style_text_font(g_sh.weather_sub, f->reg_12, 0);
+    lv_obj_set_width(g_sh.weather_sub, 256);
+    lv_label_set_long_mode(g_sh.weather_sub, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.weather_sub, 18, 144);
 
+    for (int i = 0; i < 4; i++) {
+        int col = i % 2;
+        int row = i / 2;
+        lv_obj_t *t = lv_obj_create(g_sh.weather_main);
+        lv_obj_remove_style_all(t);
+        lv_obj_set_pos(t, 16 + col * 135, 192 + row * 88);
+        lv_obj_set_size(t, 125, 78);
+        lv_obj_set_style_radius(t, 14, 0);
+        lv_obj_remove_flag(t, LV_OBJ_FLAG_SCROLLABLE);
+        g_sh.weather_tiles[i] = t;
+
+        lv_obj_t *th = lv_label_create(t);
+        lv_label_set_text(th, "—");
+        lv_obj_set_pos(th, 10, 10);
+        g_sh.weather_tile_hdrs[i] = th;
+
+        lv_obj_t *tv = lv_label_create(t);
+        lv_label_set_text(tv, "—");
+        lv_obj_set_style_text_font(tv, (i == 3) ? f->reg_13 : f->med_14, 0);
+        lv_obj_set_width(tv, 105);
+        lv_obj_set_pos(tv, 10, (i == 3) ? 31 : 36);
+        g_sh.weather_tile_vals[i] = tv;
+    }
+
+    /* Card destra alta: Prossime ore (7 slot) */
+    g_sh.weather_hourly_card = lv_obj_create(v);
+    lv_obj_set_pos(g_sh.weather_hourly_card, 322, 16);
+    lv_obj_set_size(g_sh.weather_hourly_card, 460, 136);
+
+    g_sh.weather_hourly_hdr = lv_label_create(g_sh.weather_hourly_card);
+    lv_label_set_text(g_sh.weather_hourly_hdr, dp_tr(STR_WEATHER_HOURLY_HDR));
+    lv_obj_set_pos(g_sh.weather_hourly_hdr, 20, 14);
+
+    for (int i = 0; i < DP_WEATHER_MAX_HOURS; i++) {
+        int32_t col_x = 18 + i * 60;
+        lv_obj_t *ht = lv_label_create(g_sh.weather_hourly_card);
+        lv_label_set_text(ht, (i == 0) ? dp_tr(STR_WEATHER_NOW_SLOT) : "—");
+        lv_obj_set_style_text_font(ht, f->reg_12, 0);
+        lv_obj_set_width(ht, 60);
+        lv_obj_set_style_text_align(ht, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(ht, col_x, 42);
+        g_sh.weather_hr_time[i] = ht;
+
+        lv_obj_t *hi = lv_image_create(g_sh.weather_hourly_card);
+        lv_image_set_src(hi, &ic_wx_partly);
+        lv_obj_set_pos(hi, col_x + 19, 68);
+        g_sh.weather_hr_icon[i] = hi;
+
+        lv_obj_t *hv = lv_label_create(g_sh.weather_hourly_card);
+        lv_label_set_text(hv, "—°");
+        lv_obj_set_style_text_font(hv, f->med_14, 0);
+        lv_obj_set_width(hv, 60);
+        lv_obj_set_style_text_align(hv, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(hv, col_x, 100);
+        g_sh.weather_hr_temp[i] = hv;
+    }
+
+    /* Card destra bassa: Prossimi 5 giorni con barra escursione e probabilita' pioggia */
     g_sh.weather_days = lv_obj_create(v);
-    lv_obj_set_pos(g_sh.weather_days, 356, 16);
-    lv_obj_set_size(g_sh.weather_days, 426, 382);
+    lv_obj_set_pos(g_sh.weather_days, 322, 164);
+    lv_obj_set_size(g_sh.weather_days, 460, 234);
 
     g_sh.weather_days_hdr = lv_label_create(g_sh.weather_days);
-    lv_label_set_text(g_sh.weather_days_hdr, dp_tr(STR_WEATHER_FORECAST_HDR));
-    lv_obj_set_pos(g_sh.weather_days_hdr, 24, 22);
+    lv_label_set_text(g_sh.weather_days_hdr, dp_tr(STR_WEATHER_5DAYS_HDR));
+    lv_obj_set_pos(g_sh.weather_days_hdr, 20, 14);
 
     for (int i = 0; i < DP_WEATHER_MAX_DAYS; i++) {
-        int32_t ry = 66 + i * 60;
+        int32_t ry = 46 + i * 36;
         g_sh.weather_day_lbls[i] = lv_label_create(g_sh.weather_days);
         lv_label_set_text(g_sh.weather_day_lbls[i], "—");
         lv_obj_set_style_text_font(g_sh.weather_day_lbls[i], f->med_14, 0);
-        lv_obj_set_pos(g_sh.weather_day_lbls[i], 24, ry);
+        lv_obj_set_width(g_sh.weather_day_lbls[i], 44);
+        lv_obj_set_pos(g_sh.weather_day_lbls[i], 20, ry);
 
-        g_sh.weather_day_conds[i] = lv_label_create(g_sh.weather_days);
-        lv_label_set_text(g_sh.weather_day_conds[i], "");
-        lv_obj_set_style_text_font(g_sh.weather_day_conds[i], f->reg_12, 0);
-        lv_obj_set_pos(g_sh.weather_day_conds[i], 148, ry + 2);
+        g_sh.weather_day_icons[i] = lv_image_create(g_sh.weather_days);
+        lv_image_set_src(g_sh.weather_day_icons[i], &ic_wx_partly);
+        lv_obj_set_pos(g_sh.weather_day_icons[i], 72, ry - 2);
 
-        g_sh.weather_day_vals[i] = lv_label_create(g_sh.weather_days);
-        lv_label_set_text(g_sh.weather_day_vals[i], "—° / —°");
-        lv_obj_set_style_text_font(g_sh.weather_day_vals[i], f->num_18, 0);
-        lv_obj_set_width(g_sh.weather_day_vals[i], 116);
-        lv_obj_set_style_text_align(g_sh.weather_day_vals[i], LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_pos(g_sh.weather_day_vals[i], 286, ry - 2);
+        g_sh.weather_day_los[i] = lv_label_create(g_sh.weather_days);
+        lv_label_set_text(g_sh.weather_day_los[i], "—°");
+        lv_obj_set_style_text_font(g_sh.weather_day_los[i], f->reg_13, 0);
+        lv_obj_set_width(g_sh.weather_day_los[i], 38);
+        lv_obj_set_style_text_align(g_sh.weather_day_los[i], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(g_sh.weather_day_los[i], 106, ry);
+
+        lv_obj_t *bg = lv_obj_create(g_sh.weather_days);
+        lv_obj_remove_style_all(bg);
+        lv_obj_set_pos(bg, 156, ry + 7);
+        lv_obj_set_size(bg, 174, 6);
+        lv_obj_set_style_radius(bg, LV_RADIUS_CIRCLE, 0);
+        g_sh.weather_day_bar_bg[i] = bg;
+
+        lv_obj_t *fg = lv_obj_create(bg);
+        lv_obj_remove_style_all(fg);
+        lv_obj_set_pos(fg, 0, 0);
+        lv_obj_set_size(fg, 60, 6);
+        lv_obj_set_style_radius(fg, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(fg, LV_OPA_COVER, 0);
+        g_sh.weather_day_bar_fg[i] = fg;
+
+        g_sh.weather_day_his[i] = lv_label_create(g_sh.weather_days);
+        lv_label_set_text(g_sh.weather_day_his[i], "—°");
+        lv_obj_set_style_text_font(g_sh.weather_day_his[i], f->med_14, 0);
+        lv_obj_set_width(g_sh.weather_day_his[i], 42);
+        lv_obj_set_pos(g_sh.weather_day_his[i], 342, ry);
+
+        g_sh.weather_day_pops[i] = lv_label_create(g_sh.weather_days);
+        lv_label_set_text(g_sh.weather_day_pops[i], "");
+        lv_obj_set_style_text_font(g_sh.weather_day_pops[i], f->reg_12, 0);
+        lv_obj_set_width(g_sh.weather_day_pops[i], 48);
+        lv_obj_set_style_text_align(g_sh.weather_day_pops[i], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(g_sh.weather_day_pops[i], 392, ry + 1);
     }
 }
 
@@ -859,17 +1111,18 @@ static void build_shortcuts_view(lv_obj_t *parent)
     g_sh.views[DP_SCREEN_SHORTCUTS] = v;
 
     g_sh.sc_hdr = lv_label_create(v);
-    lv_label_set_text(g_sh.sc_hdr, dp_tr(STR_SHORTCUTS_HDR));
-    lv_obj_set_pos(g_sh.sc_hdr, 22, 22);
+    lv_label_set_text(g_sh.sc_hdr, "Shortcuts");
+    lv_obj_set_style_text_font(g_sh.sc_hdr, f->num_24, 0);
+    lv_obj_set_pos(g_sh.sc_hdr, 22, 18);
 
     g_sh.sc_btn_web = lv_obj_create(v);
-    lv_obj_set_pos(g_sh.sc_btn_web, 566, 12);
-    lv_obj_set_size(g_sh.sc_btn_web, 216, 44);
+    lv_obj_set_pos(g_sh.sc_btn_web, 672, 14);
+    lv_obj_set_size(g_sh.sc_btn_web, 110, 40);
     lv_obj_add_flag(g_sh.sc_btn_web, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(g_sh.sc_btn_web, on_open_web_config_cb, LV_EVENT_CLICKED, NULL);
     g_sh.sc_lbl_web = lv_label_create(g_sh.sc_btn_web);
-    lv_label_set_text(g_sh.sc_lbl_web, dp_tr(STR_PC_WEB_CFG));
-    lv_obj_set_style_text_font(g_sh.sc_lbl_web, f->reg_13, 0);
+    lv_label_set_text(g_sh.sc_lbl_web, dp_tr(STR_SHORTCUTS_EDIT));
+    lv_obj_set_style_text_font(g_sh.sc_lbl_web, f->med_14, 0);
     lv_obj_center(g_sh.sc_lbl_web);
 
     static const char *const def_titles[DP_SHORTCUT_MAX] = {
@@ -877,17 +1130,22 @@ static void build_shortcuts_view(lv_obj_t *parent)
         "GitHub", "Muto Audio", "Screenshot", "Blocca PC"
     };
     static const char *const def_subs[DP_SHORTCUT_MAX] = {
-        "CHROME", "CHROME", "CHROME", "CHROME",
-        "CHROME", "SISTEMA", "SISTEMA", "SISTEMA"
+        "Chrome", "Chrome", "Chrome", "Chrome",
+        "Chrome", "Sistema", "Win + Shift + S", "Win + L"
+    };
+    static const char *const def_icons[DP_SHORTCUT_MAX] = {
+        "chat", "globe", "music", "video",
+        "code", "vol", "crop", "lock"
     };
 
     for (int i = 0; i < DP_SHORTCUT_MAX; i++) {
         int col = i % 4;
         int row = i / 4;
         int32_t tx = 18 + col * (182 + 12);
-        int32_t ty = 68 + row * (158 + 14);
+        int32_t ty = 66 + row * (158 + 14);
 
         snprintf(g_sh.sc_ids[i], sizeof(g_sh.sc_ids[i]), "sc_%d", i + 1);
+        snprintf(g_sh.sc_icon_names[i], sizeof(g_sh.sc_icon_names[i]), "%s", def_icons[i]);
 
         lv_obj_t *tile = lv_obj_create(v);
         lv_obj_set_pos(tile, tx, ty);
@@ -898,26 +1156,68 @@ static void build_shortcuts_view(lv_obj_t *parent)
 
         lv_obj_t *badge = lv_obj_create(tile);
         lv_obj_remove_style_all(badge);
-        lv_obj_set_pos(badge, 16, 16);
-        lv_obj_set_size(badge, LV_SIZE_CONTENT, 24);
-        lv_obj_set_style_pad_left(badge, 10, 0);
-        lv_obj_set_style_pad_right(badge, 10, 0);
-        lv_obj_set_style_pad_top(badge, 5, 0);
-        lv_obj_set_style_radius(badge, 12, 0);
+        lv_obj_set_pos(badge, 18, 18);
+        lv_obj_set_size(badge, 42, 42);
+        lv_obj_set_style_radius(badge, 13, 0);
         lv_obj_remove_flag(badge, LV_OBJ_FLAG_CLICKABLE);
         g_sh.sc_badges[i] = badge;
 
-        lv_obj_t *s = lv_label_create(badge);
-        lv_label_set_text(s, def_subs[i]);
-        g_sh.sc_subs[i] = s;
+        lv_obj_t *ic = lv_image_create(badge);
+        lv_image_set_src(ic, shortcut_icon_for(def_icons[i], false));
+        lv_obj_center(ic);
+        g_sh.sc_icons[i] = ic;
 
         lv_obj_t *t = lv_label_create(tile);
         lv_label_set_text(t, def_titles[i]);
         lv_obj_set_style_text_font(t, f->med_14, 0);
         lv_label_set_long_mode(t, LV_LABEL_LONG_DOT);
-        lv_obj_set_width(t, 148);
-        lv_obj_set_pos(t, 18, 114);
+        lv_obj_set_width(t, 146);
+        lv_obj_set_pos(t, 18, 96);
         g_sh.sc_titles[i] = t;
+
+        lv_obj_t *s = lv_label_create(tile);
+        lv_label_set_text(s, def_subs[i]);
+        lv_obj_set_style_text_font(s, f->reg_12, 0);
+        lv_label_set_long_mode(s, LV_LABEL_LONG_DOT);
+        lv_obj_set_width(s, 146);
+        lv_obj_set_pos(s, 18, 120);
+        g_sh.sc_subs[i] = s;
+    }
+}
+
+static void layout_audio_cards(int visible_cnt)
+{
+    if (visible_cnt < 1) visible_cnt = 1;
+    if (visible_cnt > DP_AUDIO_MAX_CH) visible_cnt = DP_AUDIO_MAX_CH;
+    g_sh.audio_visible_cnt = visible_cnt;
+
+    const int32_t gap = 12;
+    const int32_t avail_w = 764;
+    int32_t cw = (visible_cnt <= 4) ? 182 : (avail_w - (visible_cnt - 1) * gap) / visible_cnt;
+    int32_t total_w = visible_cnt * cw + (visible_cnt - 1) * gap;
+    int32_t start_x = 18 + (avail_w - total_w) / 2;
+
+    for (int i = 0; i < DP_AUDIO_MAX_CH; i++) {
+        if (i < visible_cnt) {
+            lv_obj_remove_flag(g_sh.audio_cards[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_pos(g_sh.audio_cards[i], start_x + i * (cw + gap), 60);
+            lv_obj_set_size(g_sh.audio_cards[i], cw, 338);
+
+            lv_obj_set_pos(g_sh.audio_badges[i], (cw - 28) / 2, 16);
+            lv_obj_set_width(g_sh.audio_names[i], cw - 16);
+            lv_obj_set_pos(g_sh.audio_names[i], 8, 50);
+
+            int32_t fw = (cw >= 140) ? 58 : 48;
+            lv_obj_set_size(g_sh.audio_sliders[i], fw, 174);
+            lv_obj_set_pos(g_sh.audio_sliders[i], (cw - fw) / 2, 84);
+
+            lv_obj_set_width(g_sh.audio_vals[i], fw);
+            lv_obj_set_pos(g_sh.audio_vals[i], (cw - fw) / 2, 228);
+
+            lv_obj_set_pos(g_sh.audio_mutes[i], (cw - 44) / 2, 276);
+        } else {
+            lv_obj_add_flag(g_sh.audio_cards[i], LV_OBJ_FLAG_HIDDEN);
+        }
     }
 }
 
@@ -930,32 +1230,36 @@ static void build_audio_view(lv_obj_t *parent)
     lv_obj_remove_flag(v, LV_OBJ_FLAG_SCROLLABLE);
     g_sh.views[DP_SCREEN_AUDIO] = v;
 
+    g_sh.audio_hdr = lv_label_create(v);
+    lv_label_set_text(g_sh.audio_hdr, dp_tr(STR_AUDIO_DECK_HDR));
+    lv_obj_set_style_text_font(g_sh.audio_hdr, f->num_24, 0);
+    lv_obj_set_pos(g_sh.audio_hdr, 22, 18);
+
     for (int i = 0; i < DP_AUDIO_MAX_CH; i++) {
-        int32_t cx = 18 + i * (118 + 11);
         lv_obj_t *card = lv_obj_create(v);
-        lv_obj_set_pos(card, cx, 16);
-        lv_obj_set_size(card, 118, 382);
         g_sh.audio_cards[i] = card;
 
+        lv_obj_t *bg = lv_obj_create(card);
+        lv_obj_remove_style_all(bg);
+        lv_obj_set_size(bg, 28, 28);
+        lv_obj_set_style_radius(bg, 9, 0);
+        lv_obj_remove_flag(bg, LV_OBJ_FLAG_CLICKABLE);
+        g_sh.audio_badges[i] = bg;
+
+        lv_obj_t *bl = lv_label_create(bg);
+        lv_label_set_text(bl, (i == 0) ? "M" : "A");
+        lv_obj_set_style_text_font(bl, f->med_14, 0);
+        lv_obj_center(bl);
+        g_sh.audio_badge_lbls[i] = bl;
+
         lv_obj_t *nm = lv_label_create(card);
-        lv_label_set_text(nm, (i == 0) ? "MASTER" : dp_tr(STR_AUDIO_EMPTY));
+        lv_label_set_text(nm, (i == 0) ? "Master" : "");
+        lv_obj_set_style_text_font(nm, f->med_14, 0);
         lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
-        lv_obj_set_width(nm, 100);
         lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(nm, 9, 18);
         g_sh.audio_names[i] = nm;
 
-        lv_obj_t *vl = lv_label_create(card);
-        lv_label_set_text(vl, (i == 0) ? "100%" : "—");
-        lv_obj_set_style_text_font(vl, f->num_18, 0);
-        lv_obj_set_width(vl, 100);
-        lv_obj_set_style_text_align(vl, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(vl, 9, 44);
-        g_sh.audio_vals[i] = vl;
-
         lv_obj_t *sl = lv_slider_create(card);
-        lv_obj_set_size(sl, 10, 206);
-        lv_obj_set_pos(sl, 54, 86);
         lv_slider_set_range(sl, 0, 100);
         lv_slider_set_value(sl, (i == 0) ? 100 : 0, LV_ANIM_OFF);
         lv_obj_remove_flag(sl, LV_OBJ_FLAG_GESTURE_BUBBLE);
@@ -963,25 +1267,32 @@ static void build_audio_view(lv_obj_t *parent)
         lv_obj_add_event_cb(sl, on_audio_slider_event, LV_EVENT_RELEASED, (void *)(intptr_t)i);
         g_sh.audio_sliders[i] = sl;
 
+        lv_obj_t *vl = lv_label_create(card);
+        lv_label_set_text(vl, (i == 0) ? "100%" : "");
+        lv_obj_set_style_text_font(vl, f->reg_12, 0);
+        lv_obj_set_style_text_align(vl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_remove_flag(vl, LV_OBJ_FLAG_CLICKABLE);
+        g_sh.audio_vals[i] = vl;
+
         lv_obj_t *mb = lv_obj_create(card);
         lv_obj_remove_style_all(mb);
-        lv_obj_set_pos(mb, 17, 320);
-        lv_obj_set_size(mb, 84, 44);
-        lv_obj_set_style_radius(mb, 14, 0);
+        lv_obj_set_size(mb, 44, 44);
+        lv_obj_set_style_radius(mb, LV_RADIUS_CIRCLE, 0);
         lv_obj_add_flag(mb, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(mb, on_audio_mute_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         g_sh.audio_mutes[i] = mb;
 
-        lv_obj_t *ml = lv_label_create(mb);
-        lv_label_set_text(ml, dp_tr(STR_ON));
-        lv_obj_center(ml);
-        g_sh.audio_mute_lbls[i] = ml;
+        lv_obj_t *mi = lv_image_create(mb);
+        lv_image_set_src(mi, &ic_vol_high);
+        lv_obj_center(mi);
+        g_sh.audio_mute_imgs[i] = mi;
 
         g_sh.audio_active[i] = (i == 0);
         if (i == 0) {
             snprintf(g_sh.audio_ids[0], sizeof(g_sh.audio_ids[0]), "master");
         }
     }
+    layout_audio_cards(1);
 }
 
 static void build_ambient_view(lv_obj_t *parent)
@@ -1000,22 +1311,75 @@ static void build_ambient_view(lv_obj_t *parent)
     lv_label_set_text(g_sh.amb_time, "12:08");
     lv_obj_set_style_text_font(g_sh.amb_time, f->clock_168, 0);
     lv_obj_set_style_text_letter_space(g_sh.amb_time, -4, 0);
-    lv_obj_align(g_sh.amb_time, LV_ALIGN_CENTER, 0, -28);
+    lv_obj_set_pos(g_sh.amb_time, 52, 112);
 
     g_sh.amb_date = lv_label_create(v);
     lv_label_set_text(g_sh.amb_date, "—");
     lv_obj_set_style_text_font(g_sh.amb_date, f->num_18, 0);
-    lv_obj_align(g_sh.amb_date, LV_ALIGN_CENTER, 0, 88);
+    lv_obj_set_pos(g_sh.amb_date, 58, 304);
+
+    g_sh.amb_div = lv_obj_create(v);
+    lv_obj_remove_style_all(g_sh.amb_div);
+    lv_obj_set_pos(g_sh.amb_div, 526, 126);
+    lv_obj_set_size(g_sh.amb_div, 1, 224);
+
+    g_sh.amb_wx_hdr = lv_label_create(v);
+    lv_label_set_text(g_sh.amb_wx_hdr, dp_tr(STR_AMBIENT_WEATHER));
+    lv_obj_set_pos(g_sh.amb_wx_hdr, 554, 132);
+
+    g_sh.amb_wx_icon = lv_image_create(v);
+    lv_image_set_src(g_sh.amb_wx_icon, &ic_wx_moon);
+    lv_obj_set_pos(g_sh.amb_wx_icon, 554, 158);
+
+    g_sh.amb_wx_temp = lv_label_create(v);
+    lv_label_set_text(g_sh.amb_wx_temp, "—°");
+    lv_obj_set_style_text_font(g_sh.amb_wx_temp, f->num_24, 0);
+    lv_obj_set_pos(g_sh.amb_wx_temp, 584, 152);
+
+    g_sh.amb_wx_sub = lv_label_create(v);
+    lv_label_set_text(g_sh.amb_wx_sub, "—");
+    lv_obj_set_style_text_font(g_sh.amb_wx_sub, f->reg_12, 0);
+    lv_obj_set_width(g_sh.amb_wx_sub, 200);
+    lv_label_set_long_mode(g_sh.amb_wx_sub, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.amb_wx_sub, 554, 184);
+
+    g_sh.amb_med_hdr = lv_label_create(v);
+    lv_label_set_text(g_sh.amb_med_hdr, dp_tr(STR_AMBIENT_PLAYING));
+    lv_obj_set_pos(g_sh.amb_med_hdr, 554, 224);
+
+    g_sh.amb_med_title = lv_label_create(v);
+    lv_label_set_text(g_sh.amb_med_title, "—");
+    lv_obj_set_style_text_font(g_sh.amb_med_title, f->med_14, 0);
+    lv_obj_set_width(g_sh.amb_med_title, 206);
+    lv_label_set_long_mode(g_sh.amb_med_title, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.amb_med_title, 554, 244);
+
+    g_sh.amb_med_artist = lv_label_create(v);
+    lv_label_set_text(g_sh.amb_med_artist, "");
+    lv_obj_set_style_text_font(g_sh.amb_med_artist, f->reg_12, 0);
+    lv_obj_set_width(g_sh.amb_med_artist, 206);
+    lv_label_set_long_mode(g_sh.amb_med_artist, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.amb_med_artist, 554, 266);
+
+    g_sh.amb_pc_hdr = lv_label_create(v);
+    lv_label_set_text(g_sh.amb_pc_hdr, dp_tr(STR_AMBIENT_PC));
+    lv_obj_set_pos(g_sh.amb_pc_hdr, 554, 304);
+
+    g_sh.amb_pc_val = lv_label_create(v);
+    lv_label_set_text(g_sh.amb_pc_val, "—");
+    lv_obj_set_style_text_font(g_sh.amb_pc_val, f->reg_13, 0);
+    lv_obj_set_width(g_sh.amb_pc_val, 210);
+    lv_obj_set_pos(g_sh.amb_pc_val, 554, 324);
 
     g_sh.amb_back_btn = lv_obj_create(v);
-    lv_obj_set_size(g_sh.amb_back_btn, 176, 44);
-    lv_obj_align(g_sh.amb_back_btn, LV_ALIGN_BOTTOM_MID, 0, -22);
+    lv_obj_set_size(g_sh.amb_back_btn, 168, 40);
+    lv_obj_align(g_sh.amb_back_btn, LV_ALIGN_BOTTOM_MID, 0, -18);
     lv_obj_add_flag(g_sh.amb_back_btn, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(g_sh.amb_back_btn, on_amb_back_clicked, LV_EVENT_CLICKED, NULL);
 
     g_sh.amb_back_lbl = lv_label_create(g_sh.amb_back_btn);
     lv_label_set_text(g_sh.amb_back_lbl, dp_tr(STR_BACK_TO_HOME));
-    lv_obj_set_style_text_font(g_sh.amb_back_lbl, f->reg_13, 0);
+    lv_obj_set_style_text_font(g_sh.amb_back_lbl, f->reg_12, 0);
     lv_obj_center(g_sh.amb_back_lbl);
 }
 
@@ -1411,10 +1775,12 @@ static void build_dock(lv_obj_t *parent)
 static void refresh_music_vol_style(const dp_palette_t *p)
 {
     bool m = g_sh.music_vol_muted;
-    lv_obj_set_style_bg_color(g_sh.music_vol_mute_bg, m ? p->warm : p->acc_soft, 0);
-    lv_obj_set_style_bg_opa(g_sh.music_vol_mute_bg, m ? LV_OPA_COVER : p->acc_soft_opa, 0);
+    lv_obj_set_style_bg_color(g_sh.music_vol_mute_btn, m ? p->warm : p->acc_soft, 0);
+    lv_obj_set_style_bg_opa(g_sh.music_vol_mute_btn, m ? LV_OPA_COVER : p->acc_soft_opa, 0);
     lv_image_set_src(g_sh.music_vol_mute_img, m ? &ic_vol_mute : &ic_vol_high);
     tint_img(g_sh.music_vol_mute_img, m ? p->on_acc : p->acc);
+    lv_obj_set_style_text_color(g_sh.music_vol_mute_lbl, m ? p->on_acc : p->ink, 0);
+    set_label_if_diff(g_sh.music_vol_mute_lbl, dp_tr(m ? STR_AUDIO_MUTE_LBL : STR_AUDIO_ACTIVE_LBL));
 
     lv_obj_set_style_bg_color(g_sh.music_vol_slider, m ? p->mute : p->acc, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(g_sh.music_vol_slider, m ? p->mute : p->acc, LV_PART_KNOB);
@@ -1424,23 +1790,56 @@ static void refresh_audio_channel_style(int idx, const dp_palette_t *p)
 {
     bool active = g_sh.audio_active[idx];
     bool m = g_sh.audio_muted[idx];
+    bool is_master = (idx == 0);
 
-    lv_obj_set_style_opa(g_sh.audio_cards[idx], active ? LV_OPA_COVER : 115, 0);
+    lv_obj_set_style_border_color(g_sh.audio_cards[idx], is_master ? p->acc : p->edge_color, 0);
+    lv_obj_set_style_border_opa(g_sh.audio_cards[idx], is_master ? 185 : p->edge_opa, 0);
+
+    lv_obj_set_style_bg_color(g_sh.audio_badges[idx], p->acc_soft, 0);
+    lv_obj_set_style_bg_opa(g_sh.audio_badges[idx], p->acc_soft_opa, 0);
+    lv_obj_set_style_text_color(g_sh.audio_badge_lbls[idx], p->acc, 0);
+
     if (active) {
         lv_obj_add_flag(g_sh.audio_sliders[idx], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_remove_flag(g_sh.audio_mutes[idx], LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_color(g_sh.audio_mutes[idx], m ? p->warm : p->acc_soft, 0);
         lv_obj_set_style_bg_opa(g_sh.audio_mutes[idx], m ? LV_OPA_COVER : p->acc_soft_opa, 0);
-        lv_obj_set_style_text_color(g_sh.audio_mute_lbls[idx], m ? p->on_acc : p->mute, 0);
-        lv_label_set_text(g_sh.audio_mute_lbls[idx], m ? dp_tr(STR_MUTE) : dp_tr(STR_ON));
+        lv_image_set_src(g_sh.audio_mute_imgs[idx], m ? &ic_vol_mute : &ic_vol_high);
+        tint_img(g_sh.audio_mute_imgs[idx], m ? p->on_acc : p->mute);
         lv_obj_set_style_bg_color(g_sh.audio_sliders[idx], m ? p->mute : p->acc, LV_PART_INDICATOR);
-        lv_obj_set_style_bg_color(g_sh.audio_sliders[idx], m ? p->mute : p->acc, LV_PART_KNOB);
+        lv_obj_set_style_text_color(g_sh.audio_vals[idx], m ? lv_color_white() : p->on_acc, 0);
     } else {
         lv_obj_remove_flag(g_sh.audio_sliders[idx], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(g_sh.audio_mutes[idx], LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_bg_color(g_sh.audio_sliders[idx], p->mute, LV_PART_INDICATOR);
-        lv_obj_set_style_bg_color(g_sh.audio_sliders[idx], p->mute, LV_PART_KNOB);
+        lv_obj_set_style_text_color(g_sh.audio_vals[idx], p->mute, 0);
     }
+}
+
+static void refresh_shortcut_tile_style(int idx, const dp_palette_t *p)
+{
+    bool act = g_sh.sc_active[idx];
+    dp_style_glass_panel(g_sh.sc_tiles[idx], p, 22);
+    if (act) {
+        lv_obj_set_style_border_color(g_sh.sc_tiles[idx], p->warm, 0);
+        lv_obj_set_style_border_opa(g_sh.sc_tiles[idx], 210, 0);
+        lv_obj_set_style_border_width(g_sh.sc_tiles[idx], 2, 0);
+        lv_obj_set_style_bg_color(g_sh.sc_badges[idx], p->warm, 0);
+        lv_obj_set_style_bg_opa(g_sh.sc_badges[idx], LV_OPA_COVER, 0);
+        lv_image_set_src(g_sh.sc_icons[idx], shortcut_icon_for(g_sh.sc_icon_names[idx], true));
+        tint_img(g_sh.sc_icons[idx], p->on_acc);
+    } else {
+        lv_obj_set_style_bg_color(g_sh.sc_badges[idx], p->acc_soft, 0);
+        lv_obj_set_style_bg_opa(g_sh.sc_badges[idx], p->acc_soft_opa, 0);
+        lv_image_set_src(g_sh.sc_icons[idx], shortcut_icon_for(g_sh.sc_icon_names[idx], false));
+        tint_img(g_sh.sc_icons[idx], p->acc);
+    }
+    lv_obj_set_style_border_color(g_sh.sc_tiles[idx], p->acc, LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(g_sh.sc_tiles[idx], 2, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(g_sh.sc_tiles[idx], p->acc_soft, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(g_sh.sc_tiles[idx], p->acc_soft_opa, LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(g_sh.sc_titles[idx], p->ink, 0);
+    lv_obj_set_style_text_color(g_sh.sc_subs[idx], act ? p->warm : p->mute, 0);
 }
 
 static void format_mmss(int secs, char *buf, size_t cap)
@@ -1704,13 +2103,13 @@ static void update_live_views(const dp_metrics_t *m)
         if (m->media_app[0]) {
             char up_app[32];
             to_upper_ascii(m->media_app, up_app, sizeof(up_app));
-            snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_MUSIC_SESSION_HDR), up_app);
+            snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_MUSIC_PLAYING_HDR), up_app);
         } else {
-            snprintf(buf, sizeof(buf), "%s", dp_tr(STR_MUSIC_SESSION_HDR));
+            snprintf(buf, sizeof(buf), "%s", dp_tr(STR_MUSIC_PLAYING_HDR));
         }
-        lv_label_set_text(g_sh.music_hdr, buf);
-        lv_label_set_text(g_sh.music_title, m->media_title[0] ? m->media_title : dp_tr(STR_MUSIC_IDLE_TITLE));
-        lv_label_set_text(g_sh.music_artist, m->media_artist[0] ? m->media_artist : "—");
+        set_label_if_diff(g_sh.music_hdr, buf);
+        set_label_if_diff(g_sh.music_title, m->media_title[0] ? m->media_title : dp_tr(STR_MUSIC_IDLE_TITLE));
+        set_label_if_diff(g_sh.music_artist, m->media_artist[0] ? m->media_artist : "—");
         lv_image_set_src(g_sh.music_play_img, m->media_playing ? &ic_media_pause : &ic_media_play);
 
         int permille = (m->media_dur_s > 0) ? (m->media_pos_s * 1000 / m->media_dur_s) : 0;
@@ -1719,32 +2118,43 @@ static void update_live_views(const dp_metrics_t *m)
         lv_bar_set_value(g_sh.music_bar, permille, LV_ANIM_OFF);
 
         format_mmss(m->media_pos_s, buf, sizeof(buf));
-        lv_label_set_text(g_sh.music_t_cur, buf);
-        format_mmss(m->media_dur_s, buf, sizeof(buf));
-        lv_label_set_text(g_sh.music_t_end, buf);
+        set_label_if_diff(g_sh.music_t_cur, buf);
+        if (m->media_dur_s > 0) {
+            int rem = m->media_dur_s - m->media_pos_s;
+            if (rem < 0) rem = 0;
+            char rem_s[24];
+            format_mmss(rem, rem_s, sizeof(rem_s));
+            snprintf(buf, sizeof(buf), "−%s", rem_s);
+        } else {
+            snprintf(buf, sizeof(buf), "0:00");
+        }
+        set_label_if_diff(g_sh.music_t_end, buf);
     } else {
-        lv_label_set_text(g_sh.music_hdr, dp_tr(STR_MUSIC_SESSION_HDR));
-        lv_label_set_text(g_sh.music_title, dp_tr(STR_MUSIC_IDLE_TITLE));
-        lv_label_set_text(g_sh.music_artist, dp_tr(STR_MUSIC_IDLE_ARTIST));
+        set_label_if_diff(g_sh.music_hdr, dp_tr(STR_MUSIC_PLAYING_HDR));
+        set_label_if_diff(g_sh.music_title, dp_tr(STR_MUSIC_IDLE_TITLE));
+        set_label_if_diff(g_sh.music_artist, dp_tr(STR_MUSIC_IDLE_ARTIST));
         lv_image_set_src(g_sh.music_play_img, &ic_media_play);
         lv_bar_set_value(g_sh.music_bar, 0, LV_ANIM_OFF);
-        lv_label_set_text(g_sh.music_t_cur, "0:00");
-        lv_label_set_text(g_sh.music_t_end, "0:00");
+        set_label_if_diff(g_sh.music_t_cur, "0:00");
+        set_label_if_diff(g_sh.music_t_end, "0:00");
     }
 
     if (m && m->valid && m->has_media_vol) {
         if (m->media_vol_id[0]) {
             snprintf(g_sh.music_vol_id, sizeof(g_sh.music_vol_id), "%s", m->media_vol_id);
         }
-        const char *vname = m->media_vol_name[0] ? m->media_vol_name : "MASTER";
-        snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_VOL_PREFIX), vname);
-        lv_label_set_text(g_sh.music_vol_hdr, buf);
+        const char *vname = m->media_vol_name[0] ? m->media_vol_name : "Master";
+        char up_v[32];
+        to_upper_ascii(vname, up_v, sizeof(up_v));
+        snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_VOL_PREFIX), up_v);
+        set_label_if_diff(g_sh.music_vol_hdr, buf);
 
         if (!lv_obj_has_state(g_sh.music_vol_slider, LV_STATE_PRESSED) &&
             now_ms >= g_sh.music_vol_lock_ms) {
+            g_sh.music_vol_cur = m->media_vol;
             lv_slider_set_value(g_sh.music_vol_slider, m->media_vol, LV_ANIM_OFF);
-            snprintf(buf, sizeof(buf), "%d%%", m->media_vol);
-            lv_label_set_text(g_sh.music_vol_val, buf);
+            snprintf(buf, sizeof(buf), "%d", m->media_vol);
+            set_label_if_diff(g_sh.music_vol_val, buf);
             if (g_sh.music_vol_muted != m->media_mute) {
                 g_sh.music_vol_muted = m->media_mute;
                 refresh_music_vol_style(p);
@@ -1752,46 +2162,122 @@ static void update_live_views(const dp_metrics_t *m)
         }
     }
 
-    /* 2. Vista Meteo + sincronizzazione nome citta' in Settings */
+    /* 2. Vista Meteo dettagliato + sincronizzazione nome citta' in Settings */
     const char *city = (m && m->valid && m->has_weather && m->weather_city[0])
                          ? m->weather_city
                          : dp_settings_city_name(cfg->city_idx);
-    lv_label_set_text(g_sh.set_lbl_city_val, city);
+    set_label_if_diff(g_sh.set_lbl_city_val, city);
 
     char up_city[40];
     to_upper_ascii(city, up_city, sizeof(up_city));
-    snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_WEATHER_CUR_HDR), up_city);
-    lv_label_set_text(g_sh.weather_hdr, buf);
+    snprintf(buf, sizeof(buf), "%s · %s", up_city, dp_tr(STR_WEATHER_NOW));
+    set_label_if_diff(g_sh.weather_hdr, buf);
+
+    set_label_if_diff(g_sh.weather_tile_hdrs[0], (cfg->lang == DP_LANG_EN) ? "HUMIDITY" : "UMIDITÀ");
+    set_label_if_diff(g_sh.weather_tile_hdrs[1], (cfg->lang == DP_LANG_EN) ? "WIND" : "VENTO");
+    set_label_if_diff(g_sh.weather_tile_hdrs[2], dp_tr(STR_WEATHER_RAIN));
+    set_label_if_diff(g_sh.weather_tile_hdrs[3], dp_tr(STR_WEATHER_SUN));
 
     if (m && m->valid && m->has_weather) {
         snprintf(buf, sizeof(buf), "%.0f°", m->weather_temp);
-        lv_label_set_text(g_sh.weather_temp, buf);
-        lv_label_set_text(g_sh.weather_desc, dp_wmo_desc(m->weather_code));
+        set_label_if_diff(g_sh.weather_temp, buf);
+        lv_image_set_src(g_sh.weather_icon, weather_icon_for(m->weather_code, m->weather_is_night, true));
+        tint_img(g_sh.weather_icon, p->acc);
+        set_label_if_diff(g_sh.weather_desc, dp_wmo_desc(m->weather_code));
 
-        snprintf(buf, sizeof(buf),
-                 (cfg->lang == DP_LANG_EN)
-                     ? "H %.0f° · L %.0f°\n%s %d%% · %s %.0f km/h"
-                     : "Max %.0f° · Min %.0f°\n%s %d%% · %s %.0f km/h",
-                 m->weather_hi, m->weather_lo,
-                 dp_tr(STR_HUMIDITY), m->weather_hum,
-                 dp_tr(STR_WIND), m->weather_wind_kmh);
-        lv_label_set_text(g_sh.weather_sub, buf);
+        float feels = m->has_weather_feels ? m->weather_feels : m->weather_temp;
+        snprintf(buf, sizeof(buf), "%s %.0f° · Min %.0f° · Max %.0f°",
+                 dp_tr(STR_WEATHER_FEELS), feels, m->weather_lo, m->weather_hi);
+        set_label_if_diff(g_sh.weather_sub, buf);
+
+        snprintf(buf, sizeof(buf), "%d%%", m->weather_hum);
+        set_label_if_diff(g_sh.weather_tile_vals[0], buf);
+        if (m->weather_wind_dir[0]) {
+            snprintf(buf, sizeof(buf), "%.0f km/h %s", m->weather_wind_kmh, m->weather_wind_dir);
+        } else {
+            snprintf(buf, sizeof(buf), "%.0f km/h", m->weather_wind_kmh);
+        }
+        set_label_if_diff(g_sh.weather_tile_vals[1], buf);
+        snprintf(buf, sizeof(buf), "%d%%", m->weather_precip_pct);
+        set_label_if_diff(g_sh.weather_tile_vals[2], buf);
+        if (m->weather_sunrise[0] && m->weather_sunset[0]) {
+            snprintf(buf, sizeof(buf), "%s ·\n%s", m->weather_sunrise, m->weather_sunset);
+        } else {
+            snprintf(buf, sizeof(buf), "—");
+        }
+        set_label_if_diff(g_sh.weather_tile_vals[3], buf);
+
+        for (int i = 0; i < DP_WEATHER_MAX_HOURS; i++) {
+            if (i < m->weather_hours_cnt) {
+                if (i == 0) {
+                    set_label_if_diff(g_sh.weather_hr_time[i], dp_tr(STR_WEATHER_NOW_SLOT));
+                } else {
+                    snprintf(buf, sizeof(buf), "%02d", m->weather_hours[i].hour);
+                    set_label_if_diff(g_sh.weather_hr_time[i], buf);
+                }
+                lv_image_set_src(g_sh.weather_hr_icon[i],
+                                 weather_icon_for(m->weather_hours[i].code, m->weather_hours[i].night, false));
+                tint_img(g_sh.weather_hr_icon[i], (m->weather_hours[i].code <= 1 && !m->weather_hours[i].night) ? p->warm : p->acc);
+                snprintf(buf, sizeof(buf), "%d°", m->weather_hours[i].temp);
+                set_label_if_diff(g_sh.weather_hr_temp[i], buf);
+            } else {
+                set_label_if_diff(g_sh.weather_hr_time[i], "—");
+                set_label_if_diff(g_sh.weather_hr_temp[i], "—");
+            }
+        }
+
+        int min_5d = 100, max_5d = -100;
+        for (int i = 0; i < m->weather_days_cnt; i++) {
+            if (m->weather_d_lo[i] < min_5d) min_5d = m->weather_d_lo[i];
+            if (m->weather_d_hi[i] > max_5d) max_5d = m->weather_d_hi[i];
+        }
+        int span_5d = max_5d - min_5d;
+        if (span_5d < 1) span_5d = 1;
 
         for (int i = 0; i < DP_WEATHER_MAX_DAYS; i++) {
             if (i < m->weather_days_cnt) {
-                lv_label_set_text(g_sh.weather_day_lbls[i], dp_wday_name(m->weather_d_wday[i]));
-                lv_label_set_text(g_sh.weather_day_conds[i], dp_wmo_desc(m->weather_d_code[i]));
-                snprintf(buf, sizeof(buf), "%d° / %d°", m->weather_d_hi[i], m->weather_d_lo[i]);
-                lv_label_set_text(g_sh.weather_day_vals[i], buf);
+                set_label_if_diff(g_sh.weather_day_lbls[i], dp_wday_short(m->weather_d_wday[i]));
+                lv_image_set_src(g_sh.weather_day_icons[i],
+                                 weather_icon_for(m->weather_d_code[i], false, false));
+                tint_img(g_sh.weather_day_icons[i], (m->weather_d_code[i] <= 1) ? p->warm : p->acc);
+                snprintf(buf, sizeof(buf), "%d°", m->weather_d_lo[i]);
+                set_label_if_diff(g_sh.weather_day_los[i], buf);
+                snprintf(buf, sizeof(buf), "%d°", m->weather_d_hi[i]);
+                set_label_if_diff(g_sh.weather_day_his[i], buf);
+
+                int32_t bar_w = 174;
+                int32_t bx = ((m->weather_d_lo[i] - min_5d) * bar_w) / span_5d;
+                int32_t bw = ((m->weather_d_hi[i] - m->weather_d_lo[i]) * bar_w) / span_5d;
+                if (bw < 18) bw = 18;
+                if (bx + bw > bar_w) bx = bar_w - bw;
+                if (bx < 0) bx = 0;
+                lv_obj_remove_flag(g_sh.weather_day_bar_bg[i], LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_pos(g_sh.weather_day_bar_fg[i], bx, 0);
+                lv_obj_set_width(g_sh.weather_day_bar_fg[i], bw);
+
+                if (m->weather_d_pop[i] >= 10) {
+                    snprintf(buf, sizeof(buf), "%d%%", m->weather_d_pop[i]);
+                } else {
+                    buf[0] = '\0';
+                }
+                set_label_if_diff(g_sh.weather_day_pops[i], buf);
             } else {
-                lv_label_set_text(g_sh.weather_day_lbls[i], "—");
-                lv_label_set_text(g_sh.weather_day_conds[i], "");
-                lv_label_set_text(g_sh.weather_day_vals[i], "");
+                set_label_if_diff(g_sh.weather_day_lbls[i], "—");
+                set_label_if_diff(g_sh.weather_day_los[i], "");
+                set_label_if_diff(g_sh.weather_day_his[i], "");
+                set_label_if_diff(g_sh.weather_day_pops[i], "");
+                lv_obj_add_flag(g_sh.weather_day_bar_bg[i], LV_OBJ_FLAG_HIDDEN);
             }
         }
     }
 
-    /* 3. Audio Deck dinamico (Master + app Windows) */
+    /* 3. Audio Deck dinamico (solo canali attivi, layout adattivo) */
+    int target_cnt = (m && m->valid && m->audio_cnt > 0) ? m->audio_cnt : 1;
+    if (target_cnt > DP_AUDIO_MAX_CH) target_cnt = DP_AUDIO_MAX_CH;
+    if (g_sh.audio_visible_cnt != target_cnt) {
+        layout_audio_cards(target_cnt);
+    }
+
     if (m && m->valid && m->audio_cnt > 0) {
         for (int i = 0; i < DP_AUDIO_MAX_CH; i++) {
             if (i < m->audio_cnt) {
@@ -1801,41 +2287,88 @@ static void update_live_views(const dp_metrics_t *m)
 
                 g_sh.audio_active[i] = true;
                 snprintf(g_sh.audio_ids[i], sizeof(g_sh.audio_ids[i]), "%s", ch->id);
-                lv_label_set_text(g_sh.audio_names[i], ch->name[0] ? ch->name : "APP");
+                const char *cname = ch->name[0] ? ch->name : "App";
+                set_label_if_diff(g_sh.audio_names[i], cname);
+                char init_ch[2] = {(char)toupper((unsigned char)cname[0]), '\0'};
+                set_label_if_diff(g_sh.audio_badge_lbls[i], init_ch);
 
                 if (!lv_obj_has_state(g_sh.audio_sliders[i], LV_STATE_PRESSED) &&
                     now_ms >= g_sh.audio_lock_ms[i]) {
                     lv_slider_set_value(g_sh.audio_sliders[i], ch->vol, LV_ANIM_OFF);
-                    snprintf(buf, sizeof(buf), "%d%%", ch->vol);
-                    lv_label_set_text(g_sh.audio_vals[i], buf);
                     g_sh.audio_muted[i] = ch->mute;
+                    if (ch->mute) {
+                        set_label_if_diff(g_sh.audio_vals[i], dp_tr(STR_AUDIO_MUTE_LBL));
+                    } else {
+                        snprintf(buf, sizeof(buf), "%d%%", ch->vol);
+                        set_label_if_diff(g_sh.audio_vals[i], buf);
+                    }
                 }
 
                 if (!was_active || was_muted != g_sh.audio_muted[i]) {
                     refresh_audio_channel_style(i, p);
                 }
             } else {
-                if (g_sh.audio_active[i]) {
-                    g_sh.audio_active[i] = false;
-                    g_sh.audio_ids[i][0] = '\0';
-                    lv_label_set_text(g_sh.audio_names[i], dp_tr(STR_AUDIO_EMPTY));
-                    lv_label_set_text(g_sh.audio_vals[i], "—");
-                    lv_slider_set_value(g_sh.audio_sliders[i], 0, LV_ANIM_OFF);
-                    refresh_audio_channel_style(i, p);
-                } else {
-                    lv_label_set_text(g_sh.audio_names[i], dp_tr(STR_AUDIO_EMPTY));
-                }
+                g_sh.audio_active[i] = false;
+                g_sh.audio_ids[i][0] = '\0';
+            }
+        }
+    } else {
+        g_sh.audio_active[0] = true;
+        snprintf(g_sh.audio_ids[0], sizeof(g_sh.audio_ids[0]), "master");
+        set_label_if_diff(g_sh.audio_names[0], "Master");
+        set_label_if_diff(g_sh.audio_badge_lbls[0], "M");
+        for (int i = 1; i < DP_AUDIO_MAX_CH; i++) {
+            g_sh.audio_active[i] = false;
+            g_sh.audio_ids[i][0] = '\0';
+        }
+    }
+
+    /* 4. Shortcuts dinamici dal PC con icone A8 */
+    if (m && m->valid && m->shortcut_cnt > 0) {
+        for (int i = 0; i < DP_SHORTCUT_MAX && i < m->shortcut_cnt; i++) {
+            snprintf(g_sh.sc_ids[i], sizeof(g_sh.sc_ids[i]), "%s", m->shortcuts[i].id);
+            set_label_if_diff(g_sh.sc_titles[i], m->shortcuts[i].title);
+            set_label_if_diff(g_sh.sc_subs[i], m->shortcuts[i].sub);
+            bool icon_changed = strcmp(g_sh.sc_icon_names[i], m->shortcuts[i].icon) != 0 ||
+                                g_sh.sc_active[i] != m->shortcuts[i].active;
+            snprintf(g_sh.sc_icon_names[i], sizeof(g_sh.sc_icon_names[i]), "%s",
+                     m->shortcuts[i].icon[0] ? m->shortcuts[i].icon : "globe");
+            g_sh.sc_active[i] = m->shortcuts[i].active;
+            if (icon_changed) {
+                refresh_shortcut_tile_style(i, p);
             }
         }
     }
 
-    /* 4. Shortcuts dinamici dal PC */
-    if (m && m->valid && m->shortcut_cnt > 0) {
-        for (int i = 0; i < DP_SHORTCUT_MAX && i < m->shortcut_cnt; i++) {
-            snprintf(g_sh.sc_ids[i], sizeof(g_sh.sc_ids[i]), "%s", m->shortcuts[i].id);
-            lv_label_set_text(g_sh.sc_titles[i], m->shortcuts[i].title);
-            lv_label_set_text(g_sh.sc_subs[i], m->shortcuts[i].sub);
+    /* 5. Riepilogo laterale dell'Orologio Ambient */
+    if (m && m->valid && m->has_weather) {
+        snprintf(buf, sizeof(buf), "%.0f°", m->weather_temp);
+        set_label_if_diff(g_sh.amb_wx_temp, buf);
+        lv_image_set_src(g_sh.amb_wx_icon, weather_icon_for(m->weather_code, m->weather_is_night, false));
+        snprintf(buf, sizeof(buf), "%s · min %.0f°", dp_wmo_desc(m->weather_code), m->weather_lo);
+        set_label_if_diff(g_sh.amb_wx_sub, buf);
+    } else {
+        set_label_if_diff(g_sh.amb_wx_temp, "—°");
+        set_label_if_diff(g_sh.amb_wx_sub, "—");
+    }
+    if (m && m->valid && m->has_media && m->media_title[0]) {
+        set_label_if_diff(g_sh.amb_med_title, m->media_title);
+        set_label_if_diff(g_sh.amb_med_artist, m->media_artist[0] ? m->media_artist : m->media_app);
+    } else {
+        set_label_if_diff(g_sh.amb_med_title, "—");
+        set_label_if_diff(g_sh.amb_med_artist, "");
+    }
+    if (m && m->valid) {
+        if (m->has_gpu && m->has_gpu_temp && m->has_cpu_temp) {
+            snprintf(buf, sizeof(buf), "CPU %.0f° · GPU %.0f°", m->cpu_temp, m->gpu_temp);
+        } else if (m->has_gpu && m->has_gpu_temp) {
+            snprintf(buf, sizeof(buf), "CPU %.0f%% · GPU %.0f°", m->cpu_load, m->gpu_temp);
+        } else {
+            snprintf(buf, sizeof(buf), "CPU %.0f%% · RAM %.0f%%", m->cpu_load, m->ram_used_pct);
         }
+        set_label_if_diff(g_sh.amb_pc_val, buf);
+    } else {
+        set_label_if_diff(g_sh.amb_pc_val, "—");
     }
 }
 
@@ -2000,52 +2533,70 @@ static void refresh_secondary_views_theme(const dp_palette_t *p)
     tint_img(g_sh.music_play_img, p->on_acc);
     tint_img(g_sh.music_next_img, p->ink);
 
-    lv_obj_set_style_bg_color(g_sh.music_vol_div, p->line_color, 0);
-    lv_obj_set_style_bg_opa(g_sh.music_vol_div, p->line_opa, 0);
+    dp_style_glass_panel(g_sh.music_vol_card, p, 22);
     dp_style_section_label(g_sh.music_vol_hdr, p);
     lv_obj_set_style_text_color(g_sh.music_vol_val, p->ink, 0);
+    lv_obj_set_style_text_color(g_sh.music_vol_pct, p->mute, 0);
+    lv_obj_set_style_text_color(g_sh.music_vol_minus_lbl, p->ink, 0);
+    lv_obj_set_style_text_color(g_sh.music_vol_plus_lbl, p->ink, 0);
     style_horiz_slider(g_sh.music_vol_slider, p);
     refresh_music_vol_style(p);
 
     /* Meteo */
     dp_style_glass_panel(g_sh.weather_main, p, 22);
+    dp_style_glass_panel(g_sh.weather_hourly_card, p, 22);
     dp_style_glass_panel(g_sh.weather_days, p, 22);
     dp_style_section_label(g_sh.weather_hdr, p);
+    dp_style_section_label(g_sh.weather_hourly_hdr, p);
     dp_style_section_label(g_sh.weather_days_hdr, p);
     lv_obj_set_style_text_color(g_sh.weather_temp, p->ink,  0);
     lv_obj_set_style_text_color(g_sh.weather_desc, p->ink,  0);
     lv_obj_set_style_text_color(g_sh.weather_sub,  p->mute, 0);
+    for (int i = 0; i < 4; i++) {
+        lv_obj_set_style_bg_color(g_sh.weather_tiles[i], p->line_color, 0);
+        lv_obj_set_style_bg_opa(g_sh.weather_tiles[i], (p->mode == DP_THEME_DARK) ? 26 : 18, 0);
+        dp_style_section_label(g_sh.weather_tile_hdrs[i], p);
+        lv_obj_set_style_text_letter_space(g_sh.weather_tile_hdrs[i], 0, 0);
+        lv_obj_set_style_text_color(g_sh.weather_tile_vals[i], p->ink, 0);
+    }
+    for (int i = 0; i < DP_WEATHER_MAX_HOURS; i++) {
+        lv_obj_set_style_text_color(g_sh.weather_hr_time[i], p->mute, 0);
+        lv_obj_set_style_text_color(g_sh.weather_hr_temp[i], p->ink, 0);
+    }
     for (int i = 0; i < DP_WEATHER_MAX_DAYS; i++) {
-        lv_obj_set_style_text_color(g_sh.weather_day_lbls[i],  p->ink,  0);
-        lv_obj_set_style_text_color(g_sh.weather_day_conds[i], p->mute, 0);
-        lv_obj_set_style_text_color(g_sh.weather_day_vals[i],  p->ink,  0);
+        lv_obj_set_style_text_color(g_sh.weather_day_lbls[i], p->ink,  0);
+        lv_obj_set_style_text_color(g_sh.weather_day_los[i],  p->mute, 0);
+        lv_obj_set_style_text_color(g_sh.weather_day_his[i],  p->ink,  0);
+        lv_obj_set_style_text_color(g_sh.weather_day_pops[i], p->acc,  0);
+        lv_obj_set_style_bg_color(g_sh.weather_day_bar_bg[i], p->line_color, 0);
+        lv_obj_set_style_bg_opa(g_sh.weather_day_bar_bg[i], p->line_opa, 0);
+        lv_obj_set_style_bg_color(g_sh.weather_day_bar_fg[i], p->acc, 0);
     }
 
-    /* Shortcuts con feedback di pressione */
-    dp_style_section_label(g_sh.sc_hdr, p);
-    dp_style_glass_panel(g_sh.sc_btn_web, p, 22);
+    /* Shortcuts con icone A8 e feedback di pressione */
+    lv_obj_set_style_text_color(g_sh.sc_hdr, p->ink, 0);
+    dp_style_glass_panel(g_sh.sc_btn_web, p, 20);
     lv_obj_set_style_text_color(g_sh.sc_lbl_web, p->acc, 0);
     for (int i = 0; i < DP_SHORTCUT_MAX; i++) {
-        dp_style_glass_panel(g_sh.sc_tiles[i], p, 22);
-        lv_obj_set_style_border_color(g_sh.sc_tiles[i], p->acc, LV_STATE_PRESSED);
-        lv_obj_set_style_border_width(g_sh.sc_tiles[i], 2, LV_STATE_PRESSED);
-        lv_obj_set_style_bg_color(g_sh.sc_tiles[i], p->acc_soft, LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(g_sh.sc_tiles[i], p->acc_soft_opa, LV_STATE_PRESSED);
-
-        lv_obj_set_style_bg_color(g_sh.sc_badges[i], p->acc_soft, 0);
-        lv_obj_set_style_bg_opa(g_sh.sc_badges[i], p->acc_soft_opa, 0);
-        dp_style_section_label(g_sh.sc_subs[i], p);
-        lv_obj_set_style_text_color(g_sh.sc_subs[i], p->acc, 0);
-        lv_obj_set_style_text_color(g_sh.sc_titles[i], p->ink, 0);
+        refresh_shortcut_tile_style(i, p);
     }
 
-    /* Audio deck */
+    /* Audio deck (fader verticali a pillola senza pomello esterno) */
+    lv_obj_set_style_text_color(g_sh.audio_hdr, p->ink, 0);
     for (int i = 0; i < DP_AUDIO_MAX_CH; i++) {
         dp_style_glass_panel(g_sh.audio_cards[i], p, 22);
-        dp_style_section_label(g_sh.audio_names[i], p);
-        lv_obj_set_style_text_color(g_sh.audio_vals[i], p->ink, 0);
-        style_horiz_slider(g_sh.audio_sliders[i], p);
-        dp_style_section_label(g_sh.audio_mute_lbls[i], p);
+        lv_obj_set_style_text_color(g_sh.audio_names[i], p->ink, 0);
+        lv_obj_set_style_text_font(g_sh.audio_vals[i], dp_theme_fonts()->reg_12, 0);
+
+        lv_obj_t *sl = g_sh.audio_sliders[i];
+        lv_obj_set_style_bg_color(sl, p->line_color, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(sl, p->line_opa, LV_PART_MAIN);
+        lv_obj_set_style_radius(sl, 16, LV_PART_MAIN);
+        lv_obj_set_style_radius(sl, 16, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(sl, LV_OPA_TRANSP, LV_PART_KNOB);
+        lv_obj_set_style_border_width(sl, 0, LV_PART_KNOB);
+        lv_obj_set_style_pad_all(sl, 0, LV_PART_KNOB);
+
         refresh_audio_channel_style(i, p);
     }
 
@@ -2053,7 +2604,18 @@ static void refresh_secondary_views_theme(const dp_palette_t *p)
     const dp_palette_t *pd = dp_theme_palette_for(DP_THEME_DARK);
     lv_obj_set_style_text_color(g_sh.amb_time, pd->ink,  0);
     lv_obj_set_style_text_color(g_sh.amb_date, pd->mute, 0);
-    dp_style_glass_panel(g_sh.amb_back_btn, pd, 22);
+    lv_obj_set_style_bg_color(g_sh.amb_div, pd->line_color, 0);
+    lv_obj_set_style_bg_opa(g_sh.amb_div, pd->line_opa, 0);
+    dp_style_section_label(g_sh.amb_wx_hdr, pd);
+    tint_img(g_sh.amb_wx_icon, pd->acc);
+    lv_obj_set_style_text_color(g_sh.amb_wx_temp, pd->ink, 0);
+    lv_obj_set_style_text_color(g_sh.amb_wx_sub, pd->mute, 0);
+    dp_style_section_label(g_sh.amb_med_hdr, pd);
+    lv_obj_set_style_text_color(g_sh.amb_med_title, pd->ink, 0);
+    lv_obj_set_style_text_color(g_sh.amb_med_artist, pd->mute, 0);
+    dp_style_section_label(g_sh.amb_pc_hdr, pd);
+    lv_obj_set_style_text_color(g_sh.amb_pc_val, pd->ink, 0);
+    dp_style_glass_panel(g_sh.amb_back_btn, pd, 20);
     lv_obj_set_style_text_color(g_sh.amb_back_lbl, pd->ink, 0);
 
     refresh_settings_theme(p);
@@ -2140,10 +2702,14 @@ static void refresh_all_i18n(void)
 {
     dp_ui_home_refresh_i18n();
 
-    lv_label_set_text(g_sh.weather_days_hdr, dp_tr(STR_WEATHER_FORECAST_HDR));
-    lv_label_set_text(g_sh.sc_hdr,           dp_tr(STR_SHORTCUTS_HDR));
-    lv_label_set_text(g_sh.sc_lbl_web,       dp_tr(STR_PC_WEB_CFG));
-    lv_label_set_text(g_sh.amb_back_lbl,     dp_tr(STR_BACK_TO_HOME));
+    lv_label_set_text(g_sh.weather_hourly_hdr, dp_tr(STR_WEATHER_HOURLY_HDR));
+    lv_label_set_text(g_sh.weather_days_hdr,   dp_tr(STR_WEATHER_5DAYS_HDR));
+    lv_label_set_text(g_sh.sc_lbl_web,         dp_tr(STR_SHORTCUTS_EDIT));
+    lv_label_set_text(g_sh.audio_hdr,          dp_tr(STR_AUDIO_DECK_HDR));
+    lv_label_set_text(g_sh.amb_wx_hdr,         dp_tr(STR_AMBIENT_WEATHER));
+    lv_label_set_text(g_sh.amb_med_hdr,        dp_tr(STR_AMBIENT_PLAYING));
+    lv_label_set_text(g_sh.amb_pc_hdr,         dp_tr(STR_AMBIENT_PC));
+    lv_label_set_text(g_sh.amb_back_lbl,       dp_tr(STR_BACK_TO_HOME));
 
     lv_label_set_text(g_sh.set_lbl_app_hdr,      dp_tr(STR_SET_APPEARANCE_HDR));
     lv_label_set_text(g_sh.set_lbl_theme,        dp_tr(STR_SET_THEME));
@@ -2259,11 +2825,54 @@ static void generate_demo_sample(dp_metrics_t *m)
     snprintf(m->weather_city, sizeof(m->weather_city), "%s",
              dp_settings_city_name(dp_settings_get()->city_idx));
     m->weather_temp      = 18.0f;
+    m->weather_feels     = 17.0f;
+    m->has_weather_feels = true;
     m->weather_code      = 2;
+    m->weather_is_night  = false;
     m->weather_hum       = 62;
     m->weather_wind_kmh  = 12.0f;
+    snprintf(m->weather_wind_dir, sizeof(m->weather_wind_dir), "NE");
+    m->weather_precip_pct = 10;
+    snprintf(m->weather_sunrise, sizeof(m->weather_sunrise), "07:01");
+    snprintf(m->weather_sunset, sizeof(m->weather_sunset), "16:45");
     m->weather_hi        = 19.0f;
     m->weather_lo        = 11.0f;
+    static const int demo_hr_h[7] = {21, 0, 3, 6, 9, 12, 15};
+    static const int demo_hr_t[7] = {18, 15, 13, 12, 14, 18, 19};
+    static const int demo_hr_c[7] = {2, 1, 3, 3, 0, 0, 2};
+    static const bool demo_hr_n[7] = {true, true, true, false, false, false, false};
+    m->weather_hours_cnt = 7;
+    for (int i = 0; i < 7; i++) {
+        m->weather_hours[i].hour  = demo_hr_h[i];
+        m->weather_hours[i].temp  = demo_hr_t[i];
+        m->weather_hours[i].code  = demo_hr_c[i];
+        m->weather_hours[i].night = demo_hr_n[i];
+    }
+    static const int demo_d_w[5] = {4, 5, 6, 0, 1};
+    static const int demo_d_c[5] = {0, 3, 61, 61, 2};
+    static const int demo_d_l[5] = {11, 10, 12, 11, 9};
+    static const int demo_d_h[5] = {19, 18, 17, 16, 17};
+    static const int demo_d_p[5] = {0, 15, 70, 55, 0};
+    m->weather_days_cnt = 5;
+    for (int i = 0; i < 5; i++) {
+        m->weather_d_wday[i] = demo_d_w[i];
+        m->weather_d_code[i] = demo_d_c[i];
+        m->weather_d_lo[i]   = demo_d_l[i];
+        m->weather_d_hi[i]   = demo_d_h[i];
+        m->weather_d_pop[i]  = demo_d_p[i];
+    }
+
+    m->audio_cnt = 5;
+    static const char *const demo_aid[5]  = {"master", "spotify", "chrome", "discord", "system"};
+    static const char *const demo_anam[5] = {"Master", "Spotify", "Chrome", "Discord", "Sistema"};
+    static const int demo_avol[5]         = {62, 80, 45, 70, 55};
+    for (int i = 0; i < 5; i++) {
+        snprintf(m->audio_ch[i].id, sizeof(m->audio_ch[i].id), "%s", demo_aid[i]);
+        snprintf(m->audio_ch[i].name, sizeof(m->audio_ch[i].name), "%s", demo_anam[i]);
+        m->audio_ch[i].vol  = demo_avol[i];
+        m->audio_ch[i].mute = (i == 4);
+    }
+
     m->valid             = true;
 }
 

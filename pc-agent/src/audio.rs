@@ -10,8 +10,8 @@ use windows::core::{Interface, PWSTR};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2,
-    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+    eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
+    IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -46,25 +46,35 @@ fn proc_id_and_label(proc_name: &str) -> (String, String) {
         .to_ascii_lowercase();
 
     match stem.as_str() {
-        "chrome" => ("chrome".into(), "CHROME".into()),
-        "spotify" => ("spotify".into(), "SPOTIFY".into()),
-        "msedge" => ("edge".into(), "EDGE".into()),
-        "firefox" => ("firefox".into(), "FIREFOX".into()),
-        "brave" => ("brave".into(), "BRAVE".into()),
-        "opera" => ("opera".into(), "OPERA".into()),
-        "discord" => ("discord".into(), "DISCORD".into()),
+        "chrome" => ("chrome".into(), "Chrome".into()),
+        "spotify" => ("spotify".into(), "Spotify".into()),
+        "msedge" => ("edge".into(), "Edge".into()),
+        "firefox" => ("firefox".into(), "Firefox".into()),
+        "brave" => ("brave".into(), "Brave".into()),
+        "opera" => ("opera".into(), "Opera".into()),
+        "discord" => ("discord".into(), "Discord".into()),
         "vlc" => ("vlc".into(), "VLC".into()),
-        "explorer" | "audiodg" | "system" | "" => ("system".into(), "SISTEMA".into()),
+        "explorer" | "audiodg" | "system" | "" => ("system".into(), "Sistema".into()),
         other => {
             let id: String = other.chars().take(20).collect();
-            let clean: String = other
-                .replace(['_', '-'], " ")
-                .trim()
-                .to_ascii_uppercase()
-                .chars()
-                .take(12)
-                .collect();
-            (id, if clean.is_empty() { "APP".into() } else { clean })
+            let raw_clean = other.replace(['_', '-'], " ");
+            let mut title = String::new();
+            for word in raw_clean.split_whitespace() {
+                if !title.is_empty() {
+                    title.push(' ');
+                }
+                let mut chs = word.chars();
+                if let Some(first) = chs.next() {
+                    for u in first.to_uppercase() {
+                        title.push(u);
+                    }
+                    for rest in chs {
+                        title.push(rest);
+                    }
+                }
+            }
+            let clean: String = title.chars().take(14).collect();
+            (id, if clean.is_empty() { "App".into() } else { clean })
         }
     }
 }
@@ -171,6 +181,9 @@ impl AudioController {
                                         };
                                         let pid = ctrl2.GetProcessId().unwrap_or(0);
                                         let state = ctrl2.GetState().unwrap_or_default();
+                                        if state == AudioSessionStateExpired {
+                                            continue;
+                                        }
                                         let is_active = state == AudioSessionStateActive;
                                         let exe = pid_to_exe_name(pid);
                                         let (aid, label) = proc_id_and_label(&exe);
@@ -233,17 +246,20 @@ impl AudioController {
                             let m_mute = ev.GetMute().map(|b| b.as_bool()).unwrap_or(false);
                             out.push(AudioChannel {
                                 id: "master".into(),
-                                name: "MASTER".into(),
+                                name: "Master".into(),
                                 vol: m_vol,
                                 mute: m_mute,
                             });
                         }
 
-                        let mut sorted: Vec<(String, GroupEntry)> = groups.into_iter().collect();
+                        let mut sorted: Vec<(String, GroupEntry)> = groups
+                            .into_iter()
+                            .filter(|(id, g)| id != "system" || g.active || g.mute)
+                            .collect();
                         sorted.sort_by(|a, b| {
                             let a_sys = a.0 == "system";
                             let b_sys = b.0 == "system";
-                            a_sys.cmp(&b_sys).then_with(|| a.1.name.cmp(&b.1.name))
+                            a_sys.cmp(&b_sys).then_with(|| b.1.active.cmp(&a.1.active)).then_with(|| a.1.name.cmp(&b.1.name))
                         });
 
                         for (id, g) in sorted {

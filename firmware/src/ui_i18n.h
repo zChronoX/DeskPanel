@@ -67,11 +67,28 @@ typedef enum {
     STR_OSD_MUTE_ON,
     STR_OSD_MUTE_OFF,
     STR_OSD_AMBIENT,
+    /* Lotto B */
+    STR_MUSIC_PLAYING_HDR,
+    STR_WEATHER_NOW,
+    STR_WEATHER_FEELS,
+    STR_WEATHER_RAIN,
+    STR_WEATHER_SUN,
+    STR_WEATHER_HOURLY_HDR,
+    STR_WEATHER_5DAYS_HDR,
+    STR_WEATHER_NOW_SLOT,
+    STR_SHORTCUTS_EDIT,
+    STR_AUDIO_DECK_HDR,
+    STR_AUDIO_MUTE_LBL,
+    STR_AUDIO_ACTIVE_LBL,
+    STR_AMBIENT_WEATHER,
+    STR_AMBIENT_PLAYING,
+    STR_AMBIENT_PC,
     STR_COUNT
 } dp_str_id_t;
 
 const char *dp_tr(dp_str_id_t id);
 const char *dp_wday_name(int wday);
+const char *dp_wday_short(int wday);
 const char *dp_wmo_desc(int code);
 const char *dp_accent_name(int accent_idx);
 void dp_format_date(char *buf, size_t cap, int wday, int mday, int mon);

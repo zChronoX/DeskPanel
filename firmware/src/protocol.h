@@ -5,10 +5,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DP_WEATHER_MAX_DAYS 5
-#define DP_AUDIO_MAX_CH     6
-#define DP_SHORTCUT_MAX     8
-#define DP_CPU_MAX_CORES    32
+#define DP_WEATHER_MAX_DAYS  5
+#define DP_WEATHER_MAX_HOURS 7
+#define DP_AUDIO_MAX_CH      6
+#define DP_SHORTCUT_MAX      8
+#define DP_CPU_MAX_CORES     32
+
+typedef struct {
+    int  hour;
+    int  temp;
+    int  code;
+    bool night;
+} dp_weather_hour_t;
 
 typedef struct {
     char id[24];
@@ -21,6 +29,8 @@ typedef struct {
     char id[16];
     char title[32];
     char sub[24];
+    char icon[16];
+    bool active;
 } dp_shortcut_t;
 
 typedef struct {
@@ -100,16 +110,26 @@ typedef struct {
     bool has_weather;
     char weather_city[40];
     float weather_temp;
+    float weather_feels;
+    bool has_weather_feels;
     int weather_code;
+    bool weather_is_night;
     int weather_hum;
     float weather_wind_kmh;
+    char weather_wind_dir[8];
+    int weather_precip_pct;
+    char weather_sunrise[8];
+    char weather_sunset[8];
     float weather_hi;
     float weather_lo;
+    int weather_hours_cnt;
+    dp_weather_hour_t weather_hours[DP_WEATHER_MAX_HOURS];
     int weather_days_cnt;
     int weather_d_wday[DP_WEATHER_MAX_DAYS];
     int weather_d_code[DP_WEATHER_MAX_DAYS];
     int weather_d_hi[DP_WEATHER_MAX_DAYS];
     int weather_d_lo[DP_WEATHER_MAX_DAYS];
+    int weather_d_pop[DP_WEATHER_MAX_DAYS];
 
     /* Mixer Audio per-app (Master + fino a 5 app) */
     int audio_cnt;

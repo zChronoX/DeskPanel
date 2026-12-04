@@ -17,12 +17,12 @@ typedef struct {
 /* 6 palette "Liquid Glass" curate (Chiaro / Scuro):
  * 0 Ghiaccio, 1 Salvia, 2 Ambra, 3 Lavanda, 4 Grafite, 5 Borgogna */
 static const accent_spec_t k_accents[DP_ACCENT_COUNT][2] = {
-    /* 0: DP_ACCENT_ICE (Ghiaccio — originale sezione 11.2) */
+    /* 0: DP_ACCENT_ICE (Ghiaccio — originale sezione 11.2, scuro calibrato blu notte profondo) */
     {
         { {0x0A,0x6C,0xF0}, {0xFF,0xFF,0xFF}, {0x0E,0x22,0x36}, {0x52,0x64,0x79},
           {0xED,0xF5,0xFC}, {0xDD,0xEB,0xF8}, {0xCD,0xE5,0xFA}, {0xBC,0xD9,0xF5} },
         { {0x4C,0x9B,0xFF}, {0x06,0x12,0x1F}, {0xEA,0xF2,0xFB}, {0x97,0xA9,0xBF},
-          {0x08,0x11,0x1F}, {0x0B,0x19,0x2C}, {0x17,0x3A,0x63}, {0x10,0x30,0x4F} },
+          {0x08,0x11,0x1F}, {0x0B,0x19,0x2C}, {0x13,0x2F,0x52}, {0x0E,0x25,0x40} },
     },
     /* 1: DP_ACCENT_SAGE (Salvia / Smeraldo morbido) */
     {
@@ -146,8 +146,8 @@ static void render_static_bg(dp_theme_mode_t mode)
     }
 
     const accent_spec_t *s = &k_accents[g_accent][idx];
-    float r1_alpha = (idx == 0) ? 0.78f : 0.72f;
-    float r2_alpha = (idx == 0) ? 0.72f : 0.68f;
+    float r1_alpha = (idx == 0) ? 0.78f : 0.36f;
+    float r2_alpha = (idx == 0) ? 0.72f : 0.30f;
 
     const float vx = 0.3420201f;
     const float vy = 0.9396926f;
@@ -209,6 +209,9 @@ void dp_theme_init(dp_theme_mode_t initial_mode, dp_accent_id_t initial_accent)
     g_fonts.num_30    = lv_tiny_ttf_create_data(inter_light_ttf,   inter_light_ttf_size,   30);
     g_fonts.num_32    = lv_tiny_ttf_create_data(inter_light_ttf,   inter_light_ttf_size,   32);
     g_fonts.num_46    = lv_tiny_ttf_create_data(inter_light_ttf,   inter_light_ttf_size,   46);
+    g_fonts.num_64    = lv_tiny_ttf_create_data(inter_light_ttf,   inter_light_ttf_size,   64);
+    g_fonts.num_96    = lv_tiny_ttf_create_data_ex(inter_light_ttf, inter_light_ttf_size,  96,
+                                                   LV_FONT_KERNING_NONE, 24);
     g_fonts.clock_168 = lv_tiny_ttf_create_data_ex(inter_light_ttf, inter_light_ttf_size, 168,
                                                    LV_FONT_KERNING_NONE, 32);
 

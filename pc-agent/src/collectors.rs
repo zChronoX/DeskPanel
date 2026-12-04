@@ -797,6 +797,9 @@ pub struct PublicShortcut {
     pub id: String,
     pub title: String,
     pub sub: String,
+    pub icon: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub active: bool,
 }
 
 #[derive(Serialize)]
@@ -993,6 +996,7 @@ impl Sampler {
             });
         }
 
+        let master_muted = audio_chs.first().map(|c| c.mute).unwrap_or(false);
         let shortcuts = cfg
             .shortcuts
             .iter()
@@ -1001,6 +1005,12 @@ impl Sampler {
                 id: s.id.clone(),
                 title: s.title.clone(),
                 sub: s.sub.clone(),
+                icon: if s.icon.is_empty() {
+                    crate::config::default_shortcut_icon(&s.kind, &s.target, &s.title).to_string()
+                } else {
+                    s.icon.clone()
+                },
+                active: s.kind == "sys" && s.target == "mute_master" && master_muted,
             })
             .collect();
 

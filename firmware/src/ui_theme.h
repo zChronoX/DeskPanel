@@ -53,6 +53,8 @@ typedef struct {
     lv_font_t *num_30;
     lv_font_t *num_32;
     lv_font_t *num_46;
+    lv_font_t *num_64;
+    lv_font_t *num_96;
     lv_font_t *clock_168;
 } dp_fonts_t;
 

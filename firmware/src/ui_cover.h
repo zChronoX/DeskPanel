@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DP_COVER_BIG_SZ  310
+#define DP_COVER_BIG_SZ  188
 #define DP_COVER_MINI_SZ 42
 
 void dp_cover_init(void);
@@ -18,7 +18,7 @@ void dp_cover_store_jpeg_b64(int art_id, const char *b64_ptr, size_t b64_len);
 /* Chiamata dal thread UI: decodifica eventuale nuova cover (o genera quella demo) */
 bool dp_cover_sync_ui(int active_art_id, bool demo_active);
 
-/* Restituisce i descrittori ARGB8888 (310x310 r=20 e 42x42 r=12), o NULL se nessuna cover valida */
+/* Restituisce i descrittori ARGB8888 (188x188 r=18 e 42x42 r=12), o NULL se nessuna cover valida */
 const lv_image_dsc_t *dp_cover_get_big_dsc(int active_art_id, bool demo_active);
 const lv_image_dsc_t *dp_cover_get_mini_dsc(int active_art_id, bool demo_active);
 

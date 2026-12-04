@@ -84,10 +84,10 @@ typedef struct {
     lv_obj_t *lbl_net_hdr;
     lv_obj_t *ping_dot;
     lv_obj_t *lbl_ping;
-    lv_obj_t *lbl_down_arrow;
     lv_obj_t *lbl_down_val;
     lv_obj_t *lbl_down_unit;
-    lv_obj_t *lbl_up_arrow;
+    lv_obj_t *img_down_arrow;
+    lv_obj_t *img_up_arrow;
     lv_obj_t *lbl_up_val;
     lv_obj_t *lbl_up_unit;
     lv_obj_t *net_divider;
@@ -592,14 +592,12 @@ lv_obj_t *dp_ui_home_create(lv_obj_t *parent,
     lv_obj_remove_style_all(down_row);
     lv_obj_set_size(down_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(down_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(down_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(down_row, 4, 0);
-    lv_obj_set_pos(down_row, 16, 38);
+    lv_obj_set_flex_align(down_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(down_row, 5, 0);
+    lv_obj_set_pos(down_row, 16, 40);
 
-    g_home.lbl_down_arrow = lv_label_create(down_row);
-    lv_label_set_text(g_home.lbl_down_arrow, "↓");
-    lv_obj_set_style_text_font(g_home.lbl_down_arrow, f->med_14, 0);
-    lv_obj_set_style_pad_bottom(g_home.lbl_down_arrow, 2, 0);
+    g_home.img_down_arrow = lv_image_create(down_row);
+    lv_image_set_src(g_home.img_down_arrow, &ic_arrow_down);
 
     g_home.lbl_down_val = lv_label_create(down_row);
     lv_label_set_text(g_home.lbl_down_val, "0.0");
@@ -608,20 +606,18 @@ lv_obj_t *dp_ui_home_create(lv_obj_t *parent,
     g_home.lbl_down_unit = lv_label_create(down_row);
     lv_label_set_text(g_home.lbl_down_unit, "kbps");
     lv_obj_set_style_text_font(g_home.lbl_down_unit, f->reg_12, 0);
-    lv_obj_set_style_pad_bottom(g_home.lbl_down_unit, 2, 0);
+    lv_obj_set_style_pad_top(g_home.lbl_down_unit, 3, 0);
 
     lv_obj_t *up_row = lv_obj_create(g_home.card_net);
     lv_obj_remove_style_all(up_row);
     lv_obj_set_size(up_row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(up_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(up_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(up_row, 4, 0);
-    lv_obj_set_pos(up_row, 16, 68);
+    lv_obj_set_flex_align(up_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(up_row, 5, 0);
+    lv_obj_set_pos(up_row, 16, 70);
 
-    g_home.lbl_up_arrow = lv_label_create(up_row);
-    lv_label_set_text(g_home.lbl_up_arrow, "↑");
-    lv_obj_set_style_text_font(g_home.lbl_up_arrow, f->med_14, 0);
-    lv_obj_set_style_pad_bottom(g_home.lbl_up_arrow, 2, 0);
+    g_home.img_up_arrow = lv_image_create(up_row);
+    lv_image_set_src(g_home.img_up_arrow, &ic_arrow_up);
 
     g_home.lbl_up_val = lv_label_create(up_row);
     lv_label_set_text(g_home.lbl_up_val, "0.0");
@@ -630,7 +626,7 @@ lv_obj_t *dp_ui_home_create(lv_obj_t *parent,
     g_home.lbl_up_unit = lv_label_create(up_row);
     lv_label_set_text(g_home.lbl_up_unit, "kbps");
     lv_obj_set_style_text_font(g_home.lbl_up_unit, f->reg_12, 0);
-    lv_obj_set_style_pad_bottom(g_home.lbl_up_unit, 2, 0);
+    lv_obj_set_style_pad_top(g_home.lbl_up_unit, 3, 0);
 
     g_home.net_divider = lv_obj_create(g_home.card_net);
     lv_obj_remove_style_all(g_home.net_divider);
@@ -731,12 +727,12 @@ void dp_ui_home_apply_theme(const dp_palette_t *p)
     lv_obj_set_style_text_color(g_home.lbl_vram_sub,  p->mute, 0);
     style_bar_6px(g_home.bar_vram, p);
 
-    lv_obj_set_style_text_color(g_home.lbl_down_arrow, p->acc,  0);
+    tint_icon(g_home.img_down_arrow, p->acc);
     lv_obj_set_style_bg_color(g_home.ping_dot,         p->mute, 0);
     lv_obj_set_style_text_color(g_home.lbl_ping,       p->mute, 0);
     lv_obj_set_style_text_color(g_home.lbl_down_val,   p->ink,  0);
     lv_obj_set_style_text_color(g_home.lbl_down_unit,  p->mute, 0);
-    lv_obj_set_style_text_color(g_home.lbl_up_arrow,   p->mute, 0);
+    tint_icon(g_home.img_up_arrow, p->mute);
     lv_obj_set_style_text_color(g_home.lbl_up_val,     p->ink,  0);
     lv_obj_set_style_text_color(g_home.lbl_up_unit,    p->mute, 0);
     lv_obj_set_style_bg_color(g_home.net_divider, p->line_color, 0);
