@@ -74,7 +74,7 @@ pub fn default_shortcut_icon(kind: &str, target: &str, title: &str) -> &'static 
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BoardSettings {
-    pub theme: i32,        // 0 = Chiaro, 1 = Scuro
+    pub theme: i32,        // 0 = Chiaro, 1 = Scuro, 2 = Automatico
     pub accent: i32,       // 0..5 (Ghiaccio, Salvia, Ambra, Lavanda, Grafite, Borgogna)
     pub lang: i32,         // 0 = IT, 1 = EN
     pub brightness: i32,   // 20..100
@@ -82,6 +82,35 @@ pub struct BoardSettings {
     pub warn_temp_c: i32,  // 75, 80, 85
     pub interval_idx: i32, // 0 = 0.5s, 1 = 1.0s, 2 = 2.0s
     pub flip_180: bool,
+    #[serde(default)]
+    pub user1_mic: bool,   // false = Muto Master, true = Muto Microfono
+    #[serde(default)]
+    pub night_enabled: bool,
+    #[serde(default = "default_night_start")]
+    pub night_start_min: i32, // 23:00 = 1380
+    #[serde(default = "default_night_end")]
+    pub night_end_min: i32,   // 07:00 = 420
+    #[serde(default = "default_night_bright")]
+    pub night_brightness: i32, // 10..80
+    #[serde(default = "default_true")]
+    pub gaming_auto_open: bool,
+    #[serde(default)]
+    pub gaming_full_bright: bool,
+    #[serde(default = "default_fps_win")]
+    pub gaming_fps_window: i32, // 0 = 5s, 1 = 30s, 2 = Sessione
+}
+
+fn default_night_start() -> i32 {
+    23 * 60
+}
+fn default_night_end() -> i32 {
+    7 * 60
+}
+fn default_night_bright() -> i32 {
+    20
+}
+fn default_fps_win() -> i32 {
+    1
 }
 
 impl Default for BoardSettings {
@@ -95,6 +124,14 @@ impl Default for BoardSettings {
             warn_temp_c: 80,
             interval_idx: 0,
             flip_180: false,
+            user1_mic: false,
+            night_enabled: false,
+            night_start_min: default_night_start(),
+            night_end_min: default_night_end(),
+            night_brightness: default_night_bright(),
+            gaming_auto_open: true,
+            gaming_full_bright: false,
+            gaming_fps_window: default_fps_win(),
         }
     }
 }
@@ -154,7 +191,7 @@ pub fn default_shortcuts() -> Vec<ShortcutItem> {
         ShortcutItem { id: "sc_3".into(), title: "YouTube Music".into(), sub: "Chrome".into(),  kind: "url".into(), target: "https://music.youtube.com".into(), icon: "music".into() },
         ShortcutItem { id: "sc_4".into(), title: "YouTube".into(),       sub: "Chrome".into(),  kind: "url".into(), target: "https://www.youtube.com".into(), icon: "video".into() },
         ShortcutItem { id: "sc_5".into(), title: "GitHub".into(),        sub: "Chrome".into(),  kind: "url".into(), target: "https://github.com".into(), icon: "code".into() },
-        ShortcutItem { id: "sc_6".into(), title: "Muto Audio".into(),    sub: "Sistema".into(), kind: "sys".into(), target: "mute_master".into(), icon: "vol".into() },
+        ShortcutItem { id: "sc_6".into(), title: "Muto microfono".into(),sub: "Sistema".into(), kind: "sys".into(), target: "mic_mute".into(), icon: "mic".into() },
         ShortcutItem { id: "sc_7".into(), title: "Screenshot".into(),    sub: "Win + Shift + S".into(), kind: "sys".into(), target: "screenclip".into(), icon: "crop".into() },
         ShortcutItem { id: "sc_8".into(), title: "Blocca PC".into(),     sub: "Win + L".into(), kind: "sys".into(), target: "lock_pc".into(), icon: "lock".into() },
     ]
@@ -247,13 +284,17 @@ impl AgentConfig {
         }
         self.board.brightness = self.board.brightness.clamp(20, 100);
         self.board.accent = self.board.accent.clamp(0, 5);
-        self.board.theme = self.board.theme.clamp(0, 1);
+        self.board.theme = self.board.theme.clamp(0, 2);
         self.board.lang = self.board.lang.clamp(0, 1);
         self.board.auto_ambient = self.board.auto_ambient.clamp(0, 3);
         if ![75, 80, 85].contains(&self.board.warn_temp_c) {
             self.board.warn_temp_c = 80;
         }
         self.board.interval_idx = self.board.interval_idx.clamp(0, 2);
+        self.board.night_start_min = self.board.night_start_min.clamp(0, 23 * 60 + 59);
+        self.board.night_end_min = self.board.night_end_min.clamp(0, 23 * 60 + 59);
+        self.board.night_brightness = self.board.night_brightness.clamp(10, 80);
+        self.board.gaming_fps_window = self.board.gaming_fps_window.clamp(0, 2);
     }
 }
 
@@ -381,15 +422,46 @@ pub fn set_autostart_enabled(enable: bool) -> bool {
 pub use crate::discovery_logic::DiscoveredBoard;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BoardDiag {
+    pub valid: bool,
+    pub fw: String,
+    pub os: String,
+    pub cpu_pct: i32,
+    pub soc_temp: f32,
+    pub ram_used_mb: i32,
+    pub ram_total_mb: i32,
+    pub uptime_s: u64,
+    pub ip: String,
+    pub iface: String,
+    pub wifi_dbm: i32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FwOtaStatus {
+    pub state: String, // "idle", "sending", "verifying", "done", "error"
+    pub pct: u8,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LivePreview {
     pub cpu_load: f32,
     pub cpu_temp: Option<f32>,
     pub ram_used_gb: f32,
+    pub ram_total_gb: f32,
     pub gpu_name: String,
     pub gpu_load: Option<u32>,
     pub gpu_temp: Option<u32>,
+    pub gpu_power_w: Option<f32>,
+    pub vram_used_gb: Option<f32>,
+    pub vram_total_gb: Option<f32>,
+    pub net_down_kbps: f32,
+    pub net_up_kbps: f32,
     pub ping_ms: Option<i32>,
     pub weather_summary: String,
+    pub weather_city: String,
+    pub weather_temp: Option<f32>,
+    pub gaming: crate::gaming::GamingMetrics,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -400,4 +472,8 @@ pub struct DaemonSnapshot {
     pub cfg: AgentConfig,
     pub discovered: Vec<DiscoveredBoard>,
     pub preview: LivePreview,
+    pub board_diag: BoardDiag,
+    pub bundled_fw_available: bool,
+    pub bundled_fw_version: String,
+    pub fw_ota: FwOtaStatus,
 }

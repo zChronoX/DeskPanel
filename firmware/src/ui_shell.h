@@ -14,7 +14,8 @@ typedef enum {
     DP_SCREEN_AMBIENT   = 5,
     DP_SCREEN_SETTINGS  = 6,
     DP_SCREEN_DETAIL    = 7,
-    DP_SCREEN_COUNT     = 8,
+    DP_SCREEN_GAMING    = 8,
+    DP_SCREEN_COUNT     = 9,
 } dp_screen_id_t;
 
 #define DP_DOCK_COUNT 6

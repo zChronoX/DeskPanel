@@ -10,8 +10,9 @@ use windows::core::{Interface, PWSTR};
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired, IAudioSessionControl2,
-    IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
+    eCapture, eConsole, eRender, AudioSessionStateActive, AudioSessionStateExpired,
+    IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume,
+    MMDeviceEnumerator,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
@@ -139,6 +140,39 @@ impl AudioController {
         let _ = self.tx.send(AudioCmd::ToggleMute(target_id.to_string()));
     }
 
+    pub fn is_mic_muted() -> bool {
+        unsafe {
+            let Ok(en) =
+                CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+            else {
+                return false;
+            };
+            let Ok(dev) = en.GetDefaultAudioEndpoint(eCapture, eConsole) else {
+                return false;
+            };
+            let Ok(ev) = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else {
+                return false;
+            };
+            ev.GetMute().map(|b| b.as_bool()).unwrap_or(false)
+        }
+    }
+
+    pub fn toggle_mic_mute() -> Option<bool> {
+        unsafe {
+            let en =
+                CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let dev = en.GetDefaultAudioEndpoint(eCapture, eConsole).ok()?;
+            let ev = dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()?;
+            let cur = ev.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+            let next = !cur;
+            if ev.SetMute(next, std::ptr::null()).is_ok() {
+                Some(next)
+            } else {
+                None
+            }
+        }
+    }
+
     fn worker_loop(channels: &Arc<Mutex<Vec<AudioChannel>>>, rx: &Receiver<AudioCmd>) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -229,6 +263,8 @@ impl AudioController {
                                             let cur = ev.GetMute().map(|b| b.as_bool()).unwrap_or(false);
                                             let _ = ev.SetMute(!cur, std::ptr::null());
                                         }
+                                    } else if tid == "mic" {
+                                        let _ = Self::toggle_mic_mute();
                                     } else if let Some(g) = groups.get_mut(&tid) {
                                         let next_m = !g.mute;
                                         for sv in &g.vols {
@@ -301,6 +337,10 @@ impl AudioController {
             else {
                 return;
             };
+            if tid == "mic" && toggle_mute {
+                let _ = Self::toggle_mic_mute();
+                return;
+            }
             let Ok(dev) = en.GetDefaultAudioEndpoint(eRender, eConsole) else {
                 return;
             };

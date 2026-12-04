@@ -82,6 +82,23 @@ static const char *const k_strings[STR_COUNT][2] = {
     [STR_AMBIENT_WEATHER]      = {"METEO",                      "WEATHER"},
     [STR_AMBIENT_PLAYING]      = {"IN ASCOLTO",                 "NOW PLAYING"},
     [STR_AMBIENT_PC]           = {"PC",                         "PC"},
+
+    [STR_SET_AUTO]             = {"Auto",                       "Auto"},
+    [STR_SET_USER1]            = {"Tasto USER1",                "USER1 key"},
+    [STR_SET_USER1_MASTER]     = {"Master",                     "Master"},
+    [STR_SET_USER1_MIC]        = {"Mic.",                       "Mic"},
+    [STR_OSD_MIC_ON]           = {"Microfono · MUTO",           "Microphone · MUTED"},
+    [STR_OSD_MIC_OFF]          = {"Microfono · ATTIVO",         "Microphone · ON"},
+    [STR_GAMING_NO_GAME]       = {"NESSUN GIOCO RILEVATO",      "NO GAME DETECTED"},
+    [STR_GAMING_NO_RTSS]       = {"RivaTuner non attivo",       "RivaTuner inactive"},
+    [STR_GAMING_LOW1]          = {"1% LOW",                     "1% LOW"},
+    [STR_GAMING_AVG5]          = {"MEDIA 5 S",                  "AVG 5 S"},
+    [STR_GAMING_AVG30]         = {"MEDIA 30 S",                 "AVG 30 S"},
+    [STR_GAMING_AVGSESS]       = {"SESSIONE",                   "SESSION"},
+    [STR_GAMING_FRAMETIME]     = {"FRAMETIME",                  "FRAMETIME"},
+    [STR_GAMING_CHART_HDR]     = {"Frametime · ultimi 60 s",    "Frametime · last 60 s"},
+    [STR_DETAIL_PROCS_HDR]     = {"PROCESSI PRINCIPALI",        "TOP PROCESSES"},
+    [STR_DETAIL_PROCS_EMPTY]   = {"In attesa...",               "Waiting..."},
 };
 
 static const char *const k_giorni_it[7] = {

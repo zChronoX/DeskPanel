@@ -53,9 +53,14 @@ struct SharedMediaState {
     sent_art_id: i32,
 }
 
+enum MediaCmd {
+    Action(String),
+    Seek(i64),
+}
+
 pub struct MediaWatcher {
     state: Arc<Mutex<SharedMediaState>>,
-    tx: Sender<String>,
+    tx: Sender<MediaCmd>,
 }
 
 fn clean_app_name(app_id: &str) -> String {
@@ -321,10 +326,32 @@ impl MediaWatcher {
     }
 
     pub fn send_action(&self, action: &str) {
-        let _ = self.tx.send(action.to_string());
+        let _ = self.tx.send(MediaCmd::Action(action.to_string()));
     }
 
-    fn worker_loop(state: &Arc<Mutex<SharedMediaState>>, rx: &Receiver<String>) {
+    pub fn send_seek(&self, pos_s: i64) {
+        let clamped = pos_s.max(0);
+        let _ = self.tx.send(MediaCmd::Seek(clamped));
+    }
+
+    fn apply_cmd(mgr: &SM, cmd: MediaCmd) {
+        if let Some(sess) = pick_session(mgr) {
+            match cmd {
+                MediaCmd::Action(act) => match act.as_str() {
+                    "play_pause" => { let _ = sess.TryTogglePlayPauseAsync().and_then(|o| o.get()); }
+                    "next" => { let _ = sess.TrySkipNextAsync().and_then(|o| o.get()); }
+                    "prev" => { let _ = sess.TrySkipPreviousAsync().and_then(|o| o.get()); }
+                    _ => {}
+                },
+                MediaCmd::Seek(pos_s) => {
+                    let pos_100ns = pos_s.saturating_mul(10_000_000);
+                    let _ = sess.TryChangePlaybackPositionAsync(pos_100ns).and_then(|o| o.get());
+                }
+            }
+        }
+    }
+
+    fn worker_loop(state: &Arc<Mutex<SharedMediaState>>, rx: &Receiver<MediaCmd>) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -333,15 +360,8 @@ impl MediaWatcher {
         let Ok(mgr) = mgr_op.get() else { return };
 
         loop {
-            while let Ok(act) = rx.try_recv() {
-                if let Some(sess) = pick_session(&mgr) {
-                    match act.as_str() {
-                        "play_pause" => { let _ = sess.TryTogglePlayPauseAsync().and_then(|o| o.get()); }
-                        "next" => { let _ = sess.TrySkipNextAsync().and_then(|o| o.get()); }
-                        "prev" => { let _ = sess.TrySkipPreviousAsync().and_then(|o| o.get()); }
-                        _ => {}
-                    }
-                }
+            while let Ok(cmd) = rx.try_recv() {
+                Self::apply_cmd(&mgr, cmd);
             }
 
             let polled = Self::poll_once(&mgr, state);
@@ -355,15 +375,8 @@ impl MediaWatcher {
                 st.latest = polled;
             }
 
-            if let Ok(act) = rx.recv_timeout(Duration::from_millis(400)) {
-                if let Some(sess) = pick_session(&mgr) {
-                    match act.as_str() {
-                        "play_pause" => { let _ = sess.TryTogglePlayPauseAsync().and_then(|o| o.get()); }
-                        "next" => { let _ = sess.TrySkipNextAsync().and_then(|o| o.get()); }
-                        "prev" => { let _ = sess.TrySkipPreviousAsync().and_then(|o| o.get()); }
-                        _ => {}
-                    }
-                }
+            if let Ok(cmd) = rx.recv_timeout(Duration::from_millis(400)) {
+                Self::apply_cmd(&mgr, cmd);
             }
         }
     }

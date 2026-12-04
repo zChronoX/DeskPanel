@@ -456,6 +456,48 @@ bool dp_parse_metrics_json(const char *line, dp_metrics_t *out)
         }
     }
 
+    if (extract_subobject(start, end, "gaming", &s0, &s1)) {
+        m.gaming.valid = true;
+        read_bool_field(s0, s1, "active", &m.gaming.active);
+        read_bool_field(s0, s1, "rtss", &m.gaming.rtss);
+        read_string_field(s0, s1, "name", m.gaming.name, sizeof(m.gaming.name));
+        read_int_field(s0, s1, "session_s", &m.gaming.session_s);
+        read_int_field(s0, s1, "fps", &m.gaming.fps);
+        read_int_field(s0, s1, "fps_avg", &m.gaming.fps_avg);
+        read_int_field(s0, s1, "fps_low1", &m.gaming.fps_low1);
+        float ft_ms = 0.0f;
+        if (read_float_field(s0, s1, "frametime_ms", &ft_ms)) {
+            m.gaming.ft_tenths = (int)(ft_ms * 10.0f + 0.5f);
+        }
+        read_int_field(s0, s1, "fps_win", &m.gaming.fps_win);
+    }
+
+    if (extract_subarray(start, end, "cpu_procs", &s0, &s1)) {
+        const char *cur = s0 + 1;
+        const char *o0 = NULL, *o1 = NULL;
+        while (m.cpu_proc_cnt < DP_PROC_MAX && next_object_in_array(&cur, s1, &o0, &o1)) {
+            dp_proc_item_t *it = &m.cpu_procs[m.cpu_proc_cnt];
+            float pct = 0.0f;
+            if (read_string_field(o0, o1, "n", it->name, sizeof(it->name)) &&
+                read_float_field(o0, o1, "v", &pct)) {
+                it->val_x10 = (int)(pct * 10.0f + 0.5f);
+                m.cpu_proc_cnt++;
+            }
+        }
+    }
+
+    if (extract_subarray(start, end, "gpu_procs", &s0, &s1)) {
+        const char *cur = s0 + 1;
+        const char *o0 = NULL, *o1 = NULL;
+        while (m.gpu_proc_cnt < DP_PROC_MAX && next_object_in_array(&cur, s1, &o0, &o1)) {
+            dp_proc_item_t *it = &m.gpu_procs[m.gpu_proc_cnt];
+            if (read_string_field(o0, o1, "n", it->name, sizeof(it->name)) &&
+                read_int_field(o0, o1, "mb", &it->mb)) {
+                m.gpu_proc_cnt++;
+            }
+        }
+    }
+
     m.valid = true;
     *out = m;
     return true;
@@ -501,13 +543,19 @@ bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out)
         } else if (strcmp(pmode, "blackout") == 0) {
             c.has_power_cmd = true;
             c.power_cmd = 2;
+        } else if (strcmp(pmode, "restart_panel") == 0) {
+            c.has_power_cmd = true;
+            c.power_cmd = 3;
+        } else if (strcmp(pmode, "reboot_board") == 0) {
+            c.has_power_cmd = true;
+            c.power_cmd = 4;
         }
-    } else if (read_int_field(start, end, "power_cmd", &v) && v >= 0 && v <= 2) {
+    } else if (read_int_field(start, end, "power_cmd", &v) && v >= 0 && v <= 4) {
         c.has_power_cmd = true;
         c.power_cmd = v;
     }
 
-    if (read_int_field(start, end, "theme", &v) && (v == 0 || v == 1)) {
+    if (read_int_field(start, end, "theme", &v) && v >= 0 && v <= 2) {
         c.has_theme = true;
         c.theme_mode = v;
     }
@@ -542,6 +590,38 @@ bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out)
     if (read_bool_field(start, end, "flip_180", &b)) {
         c.has_flip_180 = true;
         c.flip_180 = b;
+    }
+    if (read_bool_field(start, end, "user1_mic", &b)) {
+        c.has_user1_mic = true;
+        c.user1_mic = b;
+    }
+    if (read_bool_field(start, end, "night_enabled", &b)) {
+        c.has_night_enabled = true;
+        c.night_enabled = b;
+    }
+    if (read_int_field(start, end, "night_start_min", &v) && v >= 0 && v < 1440) {
+        c.has_night_start_min = true;
+        c.night_start_min = v;
+    }
+    if (read_int_field(start, end, "night_end_min", &v) && v >= 0 && v < 1440) {
+        c.has_night_end_min = true;
+        c.night_end_min = v;
+    }
+    if (read_int_field(start, end, "night_brightness", &v) && v >= 10 && v <= 80) {
+        c.has_night_brightness = true;
+        c.night_brightness = v;
+    }
+    if (read_bool_field(start, end, "gaming_auto_open", &b)) {
+        c.has_gaming_auto_open = true;
+        c.gaming_auto_open = b;
+    }
+    if (read_bool_field(start, end, "gaming_full_bright", &b)) {
+        c.has_gaming_full_bright = true;
+        c.gaming_full_bright = b;
+    }
+    if (read_int_field(start, end, "gaming_fps_window", &v) && v >= 0 && v <= 2) {
+        c.has_gaming_fps_window = true;
+        c.gaming_fps_window = v;
     }
 
     *out = c;

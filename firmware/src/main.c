@@ -458,7 +458,7 @@ int main(int argc, char **argv)
     dp_net_rx_start(port);
 
     lv_lock();
-    dp_theme_init((dp_theme_mode_t)cfg->theme_mode, (dp_accent_id_t)cfg->accent);
+    dp_theme_init((cfg->theme_mode == 1) ? DP_THEME_DARK : DP_THEME_LIGHT, (dp_accent_id_t)cfg->accent);
     dp_ui_shell_init(demo_mode);
 #ifdef _WIN32
     if (refr_tmr) {
@@ -527,6 +527,26 @@ int main(int argc, char **argv)
         snprintf(path, sizeof(path), "%s/p4_gpu_detail_dark.bmp", dump_dir);
         save_snapshot_bmp(path);
 
+        dp_ui_shell_set_accent(DP_ACCENT_ICE);
+        dp_ui_shell_set_theme(DP_THEME_DARK);
+        dp_ui_shell_show_screen(DP_SCREEN_GAMING);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_gaming_dark.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_LIGHT);
+        dp_ui_shell_show_screen(DP_SCREEN_GAMING);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_gaming_light.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_LIGHT);
+        dp_ui_shell_show_screen(DP_SCREEN_SETTINGS);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_settings_light.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_show_screen(DP_SCREEN_HOME);
         dp_ui_shell_hw_button(1);
         lv_refr_now(NULL);
         snprintf(path, sizeof(path), "%s/p4_osd_toast.bmp", dump_dir);

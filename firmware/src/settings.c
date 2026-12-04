@@ -1,3 +1,7 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "settings.h"
 
 #include <stdio.h>
@@ -6,6 +10,9 @@
 
 #ifndef _WIN32
 #include <dirent.h>
+#include <sys/utsname.h>
+#include <time.h>
+#include <unistd.h>
 #endif
 
 #define SETTINGS_FILE "desk_panel.cfg"
@@ -22,17 +29,25 @@ static dp_rotation_cb_t g_rot_cb = NULL;
 
 static void set_defaults(void)
 {
-    g_cfg.theme_mode   = 0;
-    g_cfg.accent       = DP_ACCENT_ICE;
-    g_cfg.lang         = DP_LANG_IT;
-    g_cfg.brightness   = 100;
-    g_cfg.auto_ambient = DP_AUTO_AMB_NEVER;
-    g_cfg.warn_temp_c  = 80;
-    g_cfg.interval_idx = 0;
-    g_cfg.cpu_temp_opt = false;
-    g_cfg.city_idx     = 0;
-    g_cfg.flip_180     = false;
-    g_cfg.lan_token[0] = '\0';
+    g_cfg.theme_mode         = 0;
+    g_cfg.accent             = DP_ACCENT_ICE;
+    g_cfg.lang               = DP_LANG_IT;
+    g_cfg.brightness         = 100;
+    g_cfg.auto_ambient       = DP_AUTO_AMB_NEVER;
+    g_cfg.warn_temp_c        = 80;
+    g_cfg.interval_idx       = 0;
+    g_cfg.cpu_temp_opt       = false;
+    g_cfg.city_idx           = 0;
+    g_cfg.flip_180           = false;
+    g_cfg.user1_mic          = false;
+    g_cfg.night_enabled      = false;
+    g_cfg.night_start_min    = 23 * 60;
+    g_cfg.night_end_min      = 7 * 60;
+    g_cfg.night_brightness   = 20;
+    g_cfg.gaming_auto_open   = true;
+    g_cfg.gaming_full_bright = false;
+    g_cfg.gaming_fps_window  = 1;
+    g_cfg.lan_token[0]       = '\0';
 }
 
 void dp_settings_init(void)
@@ -57,7 +72,7 @@ void dp_settings_init(void)
         }
         int val = atoi(raw_v);
 
-        if (strcmp(k, "theme") == 0 && (val == 0 || val == 1)) g_cfg.theme_mode = val;
+        if (strcmp(k, "theme") == 0 && val >= 0 && val <= 2) g_cfg.theme_mode = val;
         else if (strcmp(k, "accent") == 0 && val >= 0 && val < DP_ACCENT_COUNT) g_cfg.accent = val;
         else if (strcmp(k, "lang") == 0 && (val == 0 || val == 1)) g_cfg.lang = val;
         else if (strcmp(k, "brightness") == 0 && val >= 20 && val <= 100) g_cfg.brightness = val;
@@ -67,6 +82,14 @@ void dp_settings_init(void)
         else if (strcmp(k, "cpu_temp_opt") == 0) g_cfg.cpu_temp_opt = (val != 0);
         else if (strcmp(k, "city_idx") == 0 && val >= 0 && val < DP_CITY_PRESET_COUNT) g_cfg.city_idx = val;
         else if (strcmp(k, "flip_180") == 0) g_cfg.flip_180 = (val != 0);
+        else if (strcmp(k, "user1_mic") == 0) g_cfg.user1_mic = (val != 0);
+        else if (strcmp(k, "night_enabled") == 0) g_cfg.night_enabled = (val != 0);
+        else if (strcmp(k, "night_start_min") == 0 && val >= 0 && val < 1440) g_cfg.night_start_min = val;
+        else if (strcmp(k, "night_end_min") == 0 && val >= 0 && val < 1440) g_cfg.night_end_min = val;
+        else if (strcmp(k, "night_brightness") == 0 && val >= 10 && val <= 80) g_cfg.night_brightness = val;
+        else if (strcmp(k, "gaming_auto_open") == 0) g_cfg.gaming_auto_open = (val != 0);
+        else if (strcmp(k, "gaming_full_bright") == 0) g_cfg.gaming_full_bright = (val != 0);
+        else if (strcmp(k, "gaming_fps_window") == 0 && val >= 0 && val <= 2) g_cfg.gaming_fps_window = val;
         else if (strcmp(k, "lan_token") == 0) {
             snprintf(g_cfg.lan_token, sizeof(g_cfg.lan_token), "%s", raw_v);
         }
@@ -95,6 +118,14 @@ void dp_settings_save(void)
     fprintf(fp, "cpu_temp_opt=%d\n", g_cfg.cpu_temp_opt ? 1 : 0);
     fprintf(fp, "city_idx=%d\n", g_cfg.city_idx);
     fprintf(fp, "flip_180=%d\n", g_cfg.flip_180 ? 1 : 0);
+    fprintf(fp, "user1_mic=%d\n", g_cfg.user1_mic ? 1 : 0);
+    fprintf(fp, "night_enabled=%d\n", g_cfg.night_enabled ? 1 : 0);
+    fprintf(fp, "night_start_min=%d\n", g_cfg.night_start_min);
+    fprintf(fp, "night_end_min=%d\n", g_cfg.night_end_min);
+    fprintf(fp, "night_brightness=%d\n", g_cfg.night_brightness);
+    fprintf(fp, "gaming_auto_open=%d\n", g_cfg.gaming_auto_open ? 1 : 0);
+    fprintf(fp, "gaming_full_bright=%d\n", g_cfg.gaming_full_bright ? 1 : 0);
+    fprintf(fp, "gaming_fps_window=%d\n", g_cfg.gaming_fps_window);
     fprintf(fp, "lan_token=%s\n", g_cfg.lan_token);
     fclose(fp);
 }
@@ -208,5 +239,122 @@ float dp_read_board_soc_temp_c(void)
     return (float)millideg / 1000.0f;
 #else
     return -1.0f;
+#endif
+}
+
+void dp_read_board_sys_diag(dp_board_sys_diag_t *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->soc_temp = dp_read_board_soc_temp_c();
+
+#ifndef _WIN32
+    /* Sistema operativo / kernel */
+    struct utsname uts;
+    if (uname(&uts) == 0) {
+        char kver[sizeof(uts.release)];
+        snprintf(kver, sizeof(kver), "%s", uts.release);
+        char *dash = strchr(kver, '-');
+        if (dash) *dash = '\0';
+        snprintf(out->os_name, sizeof(out->os_name), "OpenSTLinux %.32s", kver);
+    } else {
+        snprintf(out->os_name, sizeof(out->os_name), "OpenSTLinux");
+    }
+
+    /* CPU del processo desk_panel da /proc/self/stat */
+    static uint64_t s_prev_ticks = 0;
+    static uint64_t s_prev_ns = 0;
+    FILE *fstat = fopen("/proc/self/stat", "r");
+    if (fstat) {
+        char sbuf[512];
+        if (fgets(sbuf, (int)sizeof(sbuf), fstat)) {
+            char *rp = strrchr(sbuf, ')');
+            if (rp) {
+                unsigned long utime = 0, stime = 0;
+                int field = 3;
+                char *tok = rp + 2;
+                char *save = NULL;
+                for (char *p = strtok_r(tok, " ", &save); p; p = strtok_r(NULL, " ", &save), field++) {
+                    if (field == 14) utime = strtoul(p, NULL, 10);
+                    else if (field == 15) { stime = strtoul(p, NULL, 10); break; }
+                }
+                struct timespec ts;
+                clock_gettime(CLOCK_MONOTONIC, &ts);
+                uint64_t now_ns = (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+                uint64_t cur_ticks = (uint64_t)(utime + stime);
+                long hz = sysconf(_SC_CLK_TCK);
+                if (hz <= 0) hz = 100;
+                if (s_prev_ns > 0 && now_ns > s_prev_ns && cur_ticks >= s_prev_ticks) {
+                    double dt = (double)(now_ns - s_prev_ns) / 1e9;
+                    double cpu_s = (double)(cur_ticks - s_prev_ticks) / (double)hz;
+                    int pct = (int)((cpu_s / dt) * 100.0 + 0.5);
+                    if (pct < 0) pct = 0;
+                    if (pct > 200) pct = 200;
+                    out->cpu_pct = pct;
+                }
+                s_prev_ticks = cur_ticks;
+                s_prev_ns = now_ns;
+            }
+        }
+        fclose(fstat);
+    }
+
+    /* RAM da /proc/meminfo */
+    FILE *fmem = fopen("/proc/meminfo", "r");
+    if (fmem) {
+        long tot_kb = 0, avail_kb = 0;
+        char mbuf[128];
+        while (fgets(mbuf, (int)sizeof(mbuf), fmem)) {
+            long v = 0;
+            if (sscanf(mbuf, "MemTotal: %ld kB", &v) == 1) tot_kb = v;
+            else if (sscanf(mbuf, "MemAvailable: %ld kB", &v) == 1) avail_kb = v;
+        }
+        fclose(fmem);
+        if (tot_kb > 0) {
+            out->ram_total_mb = (int)(tot_kb / 1024);
+            long used_kb = (avail_kb > 0 && avail_kb <= tot_kb) ? (tot_kb - avail_kb) : 0;
+            out->ram_used_mb = (int)(used_kb / 1024);
+        }
+    }
+
+    /* Uptime della board */
+    FILE *fup = fopen("/proc/uptime", "r");
+    if (fup) {
+        double up = 0.0;
+        if (fscanf(fup, "%lf", &up) == 1 && up >= 0.0) {
+            out->uptime_s = (uint64_t)up;
+        }
+        fclose(fup);
+    }
+
+    /* Segnale Wi-Fi da /proc/net/wireless */
+    FILE *fwl = fopen("/proc/net/wireless", "r");
+    if (fwl) {
+        char wbuf[256];
+        int line_no = 0;
+        while (fgets(wbuf, (int)sizeof(wbuf), fwl)) {
+            line_no++;
+            if (line_no <= 2) continue;
+            char ifc[32] = "";
+            int st = 0;
+            double link = 0, level = 0, noise = 0;
+            if (sscanf(wbuf, " %31[^:]: %d %lf %lf %lf", ifc, &st, &link, &level, &noise) >= 4) {
+                int dbm = (int)(level > 0.0 ? (level - 256.0) : level);
+                if (dbm < -10 && dbm > -110) {
+                    out->wifi_dbm = dbm;
+                    break;
+                }
+            }
+        }
+        fclose(fwl);
+    }
+#else
+    snprintf(out->os_name, sizeof(out->os_name), "Win32 Simulator");
+    out->cpu_pct      = 6;
+    out->soc_temp     = 41.2f;
+    out->ram_used_mb  = 118;
+    out->ram_total_mb = 385;
+    out->uptime_s     = 4820;
+    out->wifi_dbm     = -49;
 #endif
 }

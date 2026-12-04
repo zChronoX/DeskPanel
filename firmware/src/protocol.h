@@ -10,6 +10,7 @@
 #define DP_AUDIO_MAX_CH      6
 #define DP_SHORTCUT_MAX      8
 #define DP_CPU_MAX_CORES     32
+#define DP_PROC_MAX          5
 
 typedef struct {
     int  hour;
@@ -32,6 +33,25 @@ typedef struct {
     char icon[16];
     bool active;
 } dp_shortcut_t;
+
+typedef struct {
+    bool valid;
+    bool active;
+    bool rtss;
+    char name[40];
+    int  session_s;
+    int  fps;
+    int  fps_avg;
+    int  fps_low1;
+    int  ft_tenths; /* frametime in decimi di ms (es. 69 = 6,9 ms) */
+    int  fps_win;   /* 0=5s, 1=30s, 2=Sessione */
+} dp_gaming_t;
+
+typedef struct {
+    char name[24];
+    int  val_x10;
+    int  mb;
+} dp_proc_item_t;
 
 typedef struct {
     int version;
@@ -139,6 +159,13 @@ typedef struct {
     int shortcut_cnt;
     dp_shortcut_t shortcuts[DP_SHORTCUT_MAX];
 
+    /* Gaming + Processi su richiesta (Lotto C) */
+    dp_gaming_t    gaming;
+    int            cpu_proc_cnt;
+    dp_proc_item_t cpu_procs[DP_PROC_MAX];
+    int            gpu_proc_cnt;
+    dp_proc_item_t gpu_procs[DP_PROC_MAX];
+
     /* Stato ricezione */
     bool valid;
     uint32_t rx_tick_ms;
@@ -163,8 +190,24 @@ typedef struct {
     bool cpu_temp_opt;
     bool has_flip_180;
     bool flip_180;
+    bool has_user1_mic;
+    bool user1_mic;
+    bool has_night_enabled;
+    bool night_enabled;
+    bool has_night_start_min;
+    int  night_start_min;
+    bool has_night_end_min;
+    int  night_end_min;
+    bool has_night_brightness;
+    int  night_brightness;
+    bool has_gaming_auto_open;
+    bool gaming_auto_open;
+    bool has_gaming_full_bright;
+    bool gaming_full_bright;
+    bool has_gaming_fps_window;
+    int  gaming_fps_window;
     bool has_power_cmd;
-    int  power_cmd; /* 0 = wake, 1 = ambient, 2 = blackout */
+    int  power_cmd; /* 0 = wake, 1 = ambient, 2 = blackout, 3 = restart_panel, 4 = reboot_board */
     bool has_lan_token;
     char lan_token[24];
     char prev_token[24];

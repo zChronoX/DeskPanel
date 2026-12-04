@@ -50,8 +50,9 @@ const ACCENT_PALETTES: [(&str, Color32); 6] = [
     ("Borgogna", Color32::from_rgb(0x9E, 0x1F, 0x47)),
 ];
 
-const SYS_ACTIONS: [(&str, &str); 5] = [
+const SYS_ACTIONS: [(&str, &str); 6] = [
     ("mute_master", "Muto / Attivo Audio Master"),
+    ("mic_mute", "Muto / Attivo Microfono"),
     ("play_pause", "Play / Pausa Multimedia"),
     ("next_track", "Traccia Successiva"),
     ("screenclip", "Cattura Schermo (Win+Shift+S)"),
@@ -1248,6 +1249,7 @@ pub fn run_settings_window(
     dump_path: Option<PathBuf>,
     start_dark: bool,
     start_page: Option<usize>,
+    _demo_mode: bool,
 ) {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

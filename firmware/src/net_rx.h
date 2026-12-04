@@ -22,4 +22,9 @@ bool dp_net_send_cmd(const char *json_cmd);
  */
 void dp_net_rx_set_token(const char *token);
 
+/**
+ * Restituisce l'indirizzo IP locale della board sulla connessione attiva (o "0.0.0.0") e l'interfaccia.
+ */
+void dp_net_rx_get_local_endpoint(char *ip_out, size_t ip_cap, char *iface_out, size_t iface_cap);
+
 #endif /* DP_NET_RX_H */

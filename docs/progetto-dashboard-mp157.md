@@ -1,7 +1,7 @@
 # Desk Panel MP157 — documento di progetto
 
 > Fonte di verità del progetto: cosa esiste, cosa è stato verificato, come si lavora e cosa resta da fare.
-> **Ultimo aggiornamento: 3 dicembre 2026 (notte, Lotto B).**
+> **Ultimo aggiornamento: 4 dicembre 2026 (Lotto C).**
 >
 > **Per riprendere il lavoro in una nuova chat:** leggi le sezioni **0**, **1** e **8** (piano di lavoro), poi il resto quando serve.
 > Ogni affermazione è marcata come **[verificato]** (provato davvero, sulla board o con un test) oppure **[da verificare]**.
@@ -34,7 +34,7 @@
 
 **Metodo deciso il 3 dicembre:** Claude scrive i lotti A, B, C, D di fila verificando tutto quello che si può verificare senza board e senza Windows; l'utente fa **tutte le prove alla fine**, con una checklist. Le parti "non alla cieca" (B7, B8, verifica RTSS di C1) si scrivono comunque e si provano alla fine. Ogni lotto viene salvato come istantanea git (albero, non commit) e l'utente fa un commit per lotto con lo script della sezione 8.
 
-**Lotto A e Lotto B (3 dicembre): codice e build completati, da provare sulla board.** Dettagli e verifiche nella sezione 8.
+**Lotti A, B e C (3–4 dicembre): codice e build completati, da provare sulla board.** Dettagli e verifiche nella sezione 8.
 
 **Approvato e da implementare:** redesign dell'app PC, rifiniture della board, nuove feature (Gaming con FPS, muto microfono, seek, modalità notte, processi, pagina Board), correzioni tecniche, rimozione del logo ST, release su GitHub. Poi Buildroot. Dettagli nella sezione 8.
 
@@ -395,6 +395,22 @@ Da provare sulla board/PC reale: confronto visivo tema scuro e meteo/audio/music
 | C4 | **Modalità notte a orario** | Impostazioni: attiva, inizio, fine, luminosità di notte. Durante la notte: tema scuro (con tema "Automatico"), luminosità ridotta, orologio ambient dopo inattività. Usa l'ora locale sincronizzata dal PC |
 | C5 | **Processi** | Tocco sul gauge/card CPU in Home → vista dettaglio esistente + **i 5 processi che usano più CPU**. Stesso schema sulla GPU con i processi che usano più VRAM (NVML). Per restare leggero l'agent raccoglie i processi **solo mentre la vista è aperta** (la board manda `detail_open` / `detail_close`) |
 | C6 | **Pagina Board nell'app PC** | La board manda ogni 5 s `board_diag`: CPU, temperatura SoC, RAM usata/totale, uptime, versione firmware, IP, interfaccia, segnale Wi-Fi. Azioni dal PC: riavvia pannello, riavvia board (comandi `power_ctl`). **Installa firmware** (invio del binario incluso nell'app, verifica sha256, sostituzione, riavvio): ultimo punto del lotto, si può rimandare se troppo complesso |
+
+**Stato Lotto C (4 dicembre): codice completato.** Cosa è stato fatto:
+- C1: nuovo modulo `pc-agent/src/gaming.rs` (lettura sola memoria `RTSSSharedMemoryV2`, rilevamento gioco in primo piano con debounce 2,5 s / 3,5 s, media FPS configurabile `5 s` / `30 s` / `Sessione`, `1% low`, `frametime_ms`, fallback senza RTSS); schermata `DP_SCREEN_GAMING` su board (`ui_shell.c`) nel ciclo swipe a 6 schermate (dock visibile senza pillola attiva), apertura/chiusura automatica e grafico frametime 60 s.
+- C2: `is_mic_muted()` / `toggle_mic_mute()` in `audio.rs`, azione `mic_mute` in `collectors.rs` (predefinita su `sc_6`, tessera illuminata quando muto) e opzione `Tasto USER1` (`Master` / `Mic.`) in impostazioni board e PC (`user1_mic`).
+- C3: barra avanzamento Musica trasformata in `lv_slider` interattivo (`on_music_seek_cb`, blocco 900 ms) → `media` `action:"seek", pos_s` → `TryChangePlaybackPositionAsync` (`media.rs`).
+- C4: tema `Automatico` (`theme_mode = 2`) e Modalità notte a orario (`night_enabled`, `night_start_min`, `night_end_min`, `night_brightness`, luminosità piena in gioco `gaming_full_bright`, StandBy dopo 5 min in assenza di regola diversa).
+- C5: richiesta su domanda `detail_open` / `detail_close`; Top 5 processi CPU (`collectors.rs`) e VRAM NVIDIA (`nvml.rs`, `nvmlDeviceGetGraphicsRunningProcesses_v3`/`_v2`) nella metà inferiore della card destra del dettaglio CPU/GPU.
+- C6: telemetria `board_diag` ogni 5 s dalla board (`settings.c`, `net_rx.c`), azioni `restart_panel` e `reboot_board` su `power_ctl`, e OTA completo su TCP `:7777` con SHA-256 FIPS 180-4 (`pc-agent/src/fw_ota.rs`, `firmware/src/fw_ota.c`).
+
+Verifiche eseguite:
+- [verificato sul PC] `cargo test --locked` (20/20 test passati incl. parser `RTSSSharedMemoryV2` sintetico, `1% low` e vettore SHA-256 NIST) e `cargo build --release --locked`, **0 warning**.
+- [verificato sul PC] `dotnet build cpu_temp_helper.csproj -c Release --no-restore`, **0 errori, 0 avvisi**.
+- [verificato sul PC] simulatore Win32 (`cmake --build firmware/build`): **0 warning**, screenshot Gaming (scuro/chiaro), Dettaglio CPU/GPU con Top 5 processi e Impostazioni generati in `--demo` e ispezionati visivamente.
+- [verificato in WSL] binario ARM statico `firmware/dist/desk_panel` (`1,2 MB`), **0 warning**.
+
+Da provare sulla board/PC reale: FPS in gioco reale con RivaTuner, muto microfono / `USER1`, trascinamento seek su Spotify/Chrome, modalità notte a orario, processi CPU/GPU reali nel dettaglio e installazione OTA firmware.
 
 ### Lotto D — Redesign dell'app PC
 

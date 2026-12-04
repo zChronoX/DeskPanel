@@ -33,6 +33,7 @@
 #define DP_RX_STALE_MS 8000u
 
 #include "net_rx.h"
+#include "fw_ota.h"
 #include "lvgl.h"
 #include "settings.h"
 
@@ -56,6 +57,7 @@ static bool               g_just_connected = false;
 static uint32_t           g_last_rx_ms = 0;
 /* Copia del token LAN usata dal thread di rete: il thread UI la aggiorna con dp_net_rx_set_token() */
 static char               g_req_token[24] = "";
+static char               g_local_ip[40] = "0.0.0.0";
 
 static uint32_t rx_now_ms(void)
 {
@@ -88,6 +90,10 @@ static void handle_line(const char *line)
     lock_enter();
     memcpy(req_tok, g_req_token, sizeof(req_tok));
     lock_leave();
+
+    if (dp_fw_ota_handle_line(line, req_tok)) {
+        return;
+    }
 
     dp_board_cfg_cmd_t ccmd;
     if (dp_parse_board_cfg_cmd(line, &ccmd)) {
@@ -231,6 +237,11 @@ static void rx_loop(void)
                 g_just_connected = true;
                 g_last_rx_ms = rx_now_ms();
                 client = incoming;
+                struct sockaddr_in laddr;
+                socklen_t llen = (socklen_t)sizeof(laddr);
+                if (getsockname(incoming, (struct sockaddr *)&laddr, &llen) == 0) {
+                    snprintf(g_local_ip, sizeof(g_local_ip), "%s", inet_ntoa(laddr.sin_addr));
+                }
                 lock_leave();
                 line_len = 0;
                 fprintf(stderr, "[net_rx] agent connesso da %s\n", inet_ntoa(caddr.sin_addr));
@@ -458,4 +469,22 @@ bool dp_net_send_cmd(const char *json_cmd)
     }
     lock_leave();
     return ok;
+}
+
+void dp_net_rx_get_local_endpoint(char *ip_out, size_t ip_cap, char *iface_out, size_t iface_cap)
+{
+    lock_enter();
+    if (ip_out && ip_cap > 0) {
+        snprintf(ip_out, ip_cap, "%s", g_local_ip);
+    }
+    lock_leave();
+    if (iface_out && iface_cap > 0) {
+        if (strncmp(g_local_ip, "192.168.7.", 10) == 0) {
+            snprintf(iface_out, iface_cap, "usb0");
+        } else if (strcmp(g_local_ip, "127.0.0.1") == 0) {
+            snprintf(iface_out, iface_cap, "loopback");
+        } else {
+            snprintf(iface_out, iface_cap, "wlan0");
+        }
+    }
 }

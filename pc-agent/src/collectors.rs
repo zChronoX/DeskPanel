@@ -2,11 +2,13 @@ use crate::audio::{AudioChannel, AudioController};
 use crate::supervise::{spawn_supervised, LockExt};
 use crate::config::{config_dir, AgentConfig, DiscoveredBoard, PAWNIO_PORT};
 use crate::discovery_logic::group_boards;
+use crate::gaming::{GamingMetrics, GamingTracker};
 use crate::media::{MediaMetrics, MediaWatcher};
-use crate::nvml::{GpuMetrics, NvmlReader};
+use crate::nvml::{GpuMetrics, GpuProcessEntry, NvmlReader};
 use crate::weather::{WeatherMetrics, WeatherWatcher};
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::env;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
@@ -16,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use sysinfo::{Disks, Networks, System};
+use sysinfo::{Disks, Networks, ProcessesToUpdate, System};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::CloseHandle;
@@ -766,6 +768,7 @@ pub fn execute_shortcut(
         "url" => open_url_preferred(target),
         "sys" => match target {
             "mute_master" => audio.toggle_mute("master"),
+            "mic_mute" => audio.toggle_mute("mic"),
             "play_pause" => media.send_action("play_pause"),
             "screenclip" => unsafe {
                 let u = to_wide("ms-screenclip:");
@@ -832,6 +835,19 @@ pub struct DiskSection {
     pub sys_used_pct: Option<f32>,
 }
 
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum DetailMode {
+    None,
+    Cpu,
+    Gpu,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CpuProcessEntry {
+    pub n: String,
+    pub v: f32,
+}
+
 #[derive(Serialize)]
 pub struct MetricsPacket {
     pub v: i32,
@@ -850,6 +866,11 @@ pub struct MetricsPacket {
     pub weather: Option<WeatherMetrics>,
     pub audio: Vec<AudioChannel>,
     pub shortcuts: Vec<PublicShortcut>,
+    pub gaming: GamingMetrics,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cpu_procs: Vec<CpuProcessEntry>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gpu_procs: Vec<GpuProcessEntry>,
 }
 
 pub struct Sampler {
@@ -858,11 +879,15 @@ pub struct Sampler {
     networks: Networks,
     disks: Disks,
     nvml: Option<NvmlReader>,
+    gaming: GamingTracker,
     t_prev: Instant,
     disk_io_prev: Option<(u64, u64)>,
     disk_ids: Vec<u32>,
     disk_scan_at: Instant,
     cpu_perf: Option<CpuPerfCounter>,
+    last_proc_poll: Instant,
+    cached_cpu_procs: Vec<CpuProcessEntry>,
+    cached_gpu_procs: Vec<GpuProcessEntry>,
 }
 
 impl Sampler {
@@ -879,11 +904,15 @@ impl Sampler {
             networks,
             disks,
             nvml: NvmlReader::try_new(),
+            gaming: GamingTracker::new(),
             t_prev: Instant::now(),
             disk_io_prev: read_disk_io_total(&disk_ids),
             disk_ids,
             disk_scan_at: Instant::now(),
             cpu_perf: CpuPerfCounter::new(),
+            last_proc_poll: Instant::now() - Duration::from_secs(5),
+            cached_cpu_procs: Vec::new(),
+            cached_gpu_procs: Vec::new(),
         }
     }
 
@@ -895,6 +924,7 @@ impl Sampler {
         audio: &AudioController,
         cpu_temp_reader: &PawnIOCpuTempReader,
         ping_watcher: &PingWatcher,
+        detail_mode: DetailMode,
     ) -> MetricsPacket {
         let now = Instant::now();
         let dt = now.duration_since(self.t_prev).as_secs_f64().max(1e-3);
@@ -997,6 +1027,16 @@ impl Sampler {
         }
 
         let master_muted = audio_chs.first().map(|c| c.mute).unwrap_or(false);
+        let has_mic_sc = cfg
+            .shortcuts
+            .iter()
+            .take(8)
+            .any(|s| s.kind == "sys" && s.target == "mic_mute");
+        let mic_muted = if has_mic_sc {
+            AudioController::is_mic_muted()
+        } else {
+            false
+        };
         let shortcuts = cfg
             .shortcuts
             .iter()
@@ -1010,9 +1050,79 @@ impl Sampler {
                 } else {
                     s.icon.clone()
                 },
-                active: s.kind == "sys" && s.target == "mute_master" && master_muted,
+                active: (s.kind == "sys" && s.target == "mute_master" && master_muted)
+                    || (s.kind == "sys" && s.target == "mic_mute" && mic_muted),
             })
             .collect();
+
+        let gpu = self.nvml.as_ref().map(|n| n.read());
+        let gaming = self
+            .gaming
+            .poll(gpu.as_ref().and_then(|g| g.load), cfg.board.gaming_fps_window);
+
+        let mut cpu_procs = Vec::new();
+        let mut gpu_procs = Vec::new();
+        match detail_mode {
+            DetailMode::Cpu => {
+                if self.last_proc_poll.elapsed() >= Duration::from_millis(950) {
+                    self.last_proc_poll = Instant::now();
+                    self.sys.refresh_processes(ProcessesToUpdate::All, true);
+                    let n_cores = self.sys.cpus().len().max(1) as f32;
+                    let mut by_name: HashMap<String, f32> = HashMap::new();
+                    for (pid, proc_) in self.sys.processes() {
+                        if pid.as_u32() == 0 {
+                            continue;
+                        }
+                        let raw = proc_.name().to_string_lossy();
+                        let low = raw.to_ascii_lowercase();
+                        if low.contains("system idle") || low == "idle" {
+                            continue;
+                        }
+                        let stem = raw
+                            .strip_suffix(".exe")
+                            .or_else(|| raw.strip_suffix(".EXE"))
+                            .unwrap_or(&raw);
+                        let clean: String = stem.chars().take(20).collect();
+                        if clean.is_empty() {
+                            continue;
+                        }
+                        let pct = proc_.cpu_usage() / n_cores;
+                        if pct >= 0.1 {
+                            let e = by_name.entry(clean).or_insert(0.0);
+                            *e += pct;
+                        }
+                    }
+                    let mut list: Vec<CpuProcessEntry> = by_name
+                        .into_iter()
+                        .map(|(n, v)| CpuProcessEntry {
+                            n,
+                            v: ((v * 10.0).round() / 10.0).min(100.0),
+                        })
+                        .collect();
+                    list.sort_by(|a, b| b.v.total_cmp(&a.v).then_with(|| a.n.cmp(&b.n)));
+                    list.truncate(5);
+                    self.cached_cpu_procs = list;
+                }
+                cpu_procs = self.cached_cpu_procs.clone();
+                self.cached_gpu_procs.clear();
+            }
+            DetailMode::Gpu => {
+                if self.last_proc_poll.elapsed() >= Duration::from_millis(950) {
+                    self.last_proc_poll = Instant::now();
+                    self.cached_gpu_procs = self
+                        .nvml
+                        .as_ref()
+                        .map(|n| n.top_vram_processes(5))
+                        .unwrap_or_default();
+                }
+                gpu_procs = self.cached_gpu_procs.clone();
+                self.cached_cpu_procs.clear();
+            }
+            DetailMode::None => {
+                self.cached_cpu_procs.clear();
+                self.cached_gpu_procs.clear();
+            }
+        }
 
         let ts = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1036,7 +1146,7 @@ impl Sampler {
                 used_gb,
                 total_gb,
             },
-            gpu: self.nvml.as_ref().map(|n| n.read()),
+            gpu,
             net: NetSection {
                 up_kbps,
                 down_kbps,
@@ -1053,6 +1163,9 @@ impl Sampler {
             weather: weather.get(),
             audio: audio_chs,
             shortcuts,
+            gaming,
+            cpu_procs,
+            gpu_procs,
         }
     }
 }

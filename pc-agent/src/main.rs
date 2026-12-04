@@ -5,6 +5,8 @@ mod collectors;
 mod config;
 mod daemon;
 mod discovery_logic;
+mod fw_ota;
+mod gaming;
 mod media;
 mod media_meta;
 mod nvml;
@@ -30,6 +32,7 @@ fn main() {
         .map(PathBuf::from);
 
     let dump_dark = args.iter().any(|a| a == "--dark");
+    let is_demo = args.iter().any(|a| a == "--demo");
     let dump_page = args
         .iter()
         .position(|a| a == "--page")
@@ -49,7 +52,15 @@ fn main() {
         let cpu_temp = collectors::PawnIOCpuTempReader::new();
         let mut sampler = collectors::Sampler::new();
         thread::sleep(Duration::from_millis(900));
-        let pkt = sampler.sample(&cfg, &media, &weather, &audio, &cpu_temp, &ping);
+        let pkt = sampler.sample(
+            &cfg,
+            &media,
+            &weather,
+            &audio,
+            &cpu_temp,
+            &ping,
+            collectors::DetailMode::None,
+        );
         if let Some(out_idx) = args.iter().position(|a| a == "--out") {
             if let Some(p) = args.get(out_idx + 1) {
                 if let Ok(js) = serde_json::to_string_pretty(&pkt) {
@@ -60,10 +71,14 @@ fn main() {
         return;
     }
 
-    let up_to_date_running = daemon::stop_legacy_daemon_if_needed();
+    let up_to_date_running = if is_demo {
+        true
+    } else {
+        daemon::stop_legacy_daemon_if_needed()
+    };
 
     if is_settings {
-        if !up_to_date_running {
+        if !is_demo && !up_to_date_running {
             if let Ok(exe) = env::current_exe() {
                 let _ = std::process::Command::new(exe).arg("--autostart").spawn();
                 for _ in 0..15 {
@@ -74,7 +89,7 @@ fn main() {
                 }
             }
         }
-        ui::run_settings_window(dump_ui_path, dump_dark, dump_page);
+        ui::run_settings_window(dump_ui_path, dump_dark, dump_page, is_demo);
         return;
     }
 

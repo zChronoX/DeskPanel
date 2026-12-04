@@ -16,6 +16,7 @@ add_subdirectory(lib/lvgl)
 set(APP_SOURCES
     src/main.c
     src/drm_disp.c
+    src/fw_ota.c
     src/protocol.c
     src/net_rx.c
     src/settings.c
