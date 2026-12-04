@@ -11,6 +11,7 @@ usage() {
     cat <<'EOF'
 Uso: toggle_st_splash.sh <opzione>
   --status         Mostra unita' splash systemd, immagini U-Boot in /boot ed extlinux.conf
+  --hide           Esegue in sequenza step1, step2, step3 e mostra lo stato (reversibile)
   --step1-psplash  Disabilita le unita' psplash di systemd (salva elenco per --restore)
   --step2-uboot    Rinomina /boot/splash*.bmp in .bmp.bak
   --step3-kernel   Aggiunge logo.nologo vt.global_cursor_default=0 a /boot/*/extlinux.conf (crea .bak)
@@ -23,7 +24,7 @@ find_extlinux() {
 }
 
 case "${1:-}" in
-    --status)
+    status|--status)
         echo "=== Unita' splash systemd ==="
         systemctl list-unit-files '*splash*' --no-pager 2>/dev/null || true
         echo "=== File splash in /boot ==="
@@ -80,7 +81,13 @@ case "${1:-}" in
             fi
         done
         ;;
-    --restore)
+    hide|--hide)
+        "$0" --step1-psplash
+        "$0" --step2-uboot
+        "$0" --step3-kernel
+        "$0" --status
+        ;;
+    restore|--restore)
         if [ -f "$STATE_DIR/extlinux_path.txt" ]; then
             orig="$(cat "$STATE_DIR/extlinux_path.txt")"
             bkp="$STATE_DIR/$(basename "$orig").bak"

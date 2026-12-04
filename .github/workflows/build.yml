@@ -46,6 +46,7 @@ jobs:
 
   windows-suite:
     name: Windows Rust Agent, Simulator & Installer
+    needs: [firmware-arm-mp157]
     runs-on: windows-latest
     steps:
       - name: Checkout repository + LVGL submodule
@@ -86,9 +87,24 @@ jobs:
       - name: Build Native Rust Agent & Liquid Glass UI
         shell: pwsh
         run: |
-          cargo build --release --target x86_64-pc-windows-gnu --manifest-path "pc-agent/Cargo.toml"
+          cargo test --locked --target x86_64-pc-windows-gnu --manifest-path "pc-agent/Cargo.toml"
+          cargo build --release --locked --target x86_64-pc-windows-gnu --manifest-path "pc-agent/Cargo.toml"
           New-Item -ItemType Directory -Force -Path "pc-agent/target/release" | Out-Null
           Copy-Item "pc-agent/target/x86_64-pc-windows-gnu/release/desk_panel_agent.exe" "pc-agent/target/release/desk_panel_agent.exe" -Force
+
+      - name: Download ARM Firmware artifact for OTA bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: desk-panel-mp157-arm-linux
+          path: firmware/dist-ci
+
+      - name: Stage ARM Firmware in firmware/dist/desk_panel
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "firmware/dist" | Out-Null
+          $fw = Get-ChildItem "firmware/dist-ci" -Recurse -Filter "desk_panel" -File | Select-Object -First 1
+          if (-not $fw) { throw "Binario ARM desk_panel non trovato negli artifact CI." }
+          Copy-Item $fw.FullName "firmware/dist/desk_panel" -Force
 
       - name: Package Windows Installer (Inno Setup 6)
         shell: pwsh
@@ -122,4 +138,4 @@ jobs:
           files: |
             release-assets/desk-panel-windows-installer/DeskPanel_Setup.exe
             release-assets/desk-panel-windows-installer/desk_panel.exe
-            release-assets/desk-panel-mp157-arm-linux/desk_panel
+            release-assets/desk-panel-mp157-arm-linux/**/desk_panel

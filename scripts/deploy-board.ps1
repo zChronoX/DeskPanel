@@ -4,6 +4,7 @@
 
 .EXAMPLE
   .\scripts\deploy-board.ps1 192.168.1.55 -InstallService -StartNow
+  .\scripts\deploy-board.ps1 192.168.1.55 -InstallService -HideStSplash -StartNow
 #>
 param(
     [Parameter(Mandatory=$true, Position=0)]
@@ -12,6 +13,7 @@ param(
     [string]$User = "root",
     [string]$RemoteDir = "/home/root/desk_panel",
     [switch]$InstallService,
+    [switch]$HideStSplash,
     [switch]$StartNow
 )
 
@@ -51,6 +53,14 @@ if ($InstallService) {
     ssh "$User@$BoardIp" "for u in weston-graphical-session.service weston.service; do systemctl disable `$u 2>/dev/null || true; done; systemctl list-unit-files | grep -i weston || true"
 }
 
+if ($HideStSplash) {
+    Write-Host "[Deploy] Rimozione reversibile splash e logo ST (ripristinabile con $RemoteDir/toggle_st_splash.sh --restore)..." -ForegroundColor Cyan
+    ssh "$User@$BoardIp" "$RemoteDir/toggle_st_splash.sh --hide"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "Rimozione splash ST terminata con codice $LASTEXITCODE (controlla l'output sopra)."
+    }
+}
+
 Write-Host "[Deploy] Completato!" -ForegroundColor Green
 Write-Host "  Wi-Fi permanente (dalla console seriale, la rete si riavvia): $RemoteDir/setup_wifi.sh `"SSID`" `"PASSWORD`"" -ForegroundColor Yellow
 
@@ -58,6 +68,6 @@ if ($StartNow) {
     if ($InstallService) {
         ssh "$User@$BoardIp" "systemctl restart desk-panel.service"
     } else {
-        ssh "$User@$BoardIp" "$RemoteDir/run_board.sh"
+        ssh "$User@$BoardIp" "if [ -f /etc/systemd/system/desk-panel.service ]; then systemctl restart desk-panel.service; else $RemoteDir/run_board.sh; fi"
     }
 }

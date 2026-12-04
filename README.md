@@ -21,7 +21,7 @@
 
 **Desk Panel MP157** trasforma la scheda **STM32MP157F-DK2** (dual Cortex-A7 + display capacitivo MIPI-DSI da 4" `800×480`) in un pannello da scrivania indipendente, reattivo e curato nei dettagli tipografici, abbinato a un **servizio nativo Windows 11 scritto in Rust**.
 
-L'interfaccia adotta un linguaggio visivo **Liquid Glass** progettato specificamente per restare leggerissimo sull'hardware embedded: fondali atmosferici pre-renderizzati (zero *gaussian blur* per frame), font **Inter** con cifre tabulari (`tnum`), icone supersampled `A8` e 6 palette cromatiche in variante **Chiara** e **Scura**.
+L'interfaccia adotta un linguaggio visivo **Liquid Glass** progettato specificamente per restare leggerissimo sull'hardware embedded: fondali atmosferici pre-renderizzati (zero *gaussian blur* per frame), font **Google Sans Flex** (`Light 300`, `Regular 400`, `Medium 500` con cifre tabulari `tnum`), icone vettoriali supersampled `A8` e 6 palette cromatiche in variante **Chiara**, **Scura** e **Automatica** (sincronizzata con la modalità notte).
 
 ---
 
@@ -32,10 +32,12 @@ L'interfaccia adotta un linguaggio visivo **Liquid Glass** progettato specificam
 | Home — Tema Chiaro (*Ghiaccio*) | Musica — Cover reale & Tinta adattiva |
 | :---: | :---: |
 | ![Home Light](assets/preview-home-light.png) | ![Music Dark](assets/preview-music-dark.png) |
-| **Dettaglio 60s CPU — 12 Thread in tempo reale** | **Dettaglio 60s GPU — Tema *Borgogna* & OSD** |
+| **Dettaglio 60s CPU — Top 5 processi & Thread** | **Dettaglio 60s GPU — Top 5 VRAM & *Borgogna*** |
 | ![CPU Detail](assets/preview-cpu-detail.png) | ![GPU Detail](assets/preview-gpu-detail.png) |
+| **Schermata Gaming — FPS & Frametime (RTSS)** | **Impostazioni Board — Touch & Notte** |
+| ![Gaming Dark](assets/preview-gaming-dark.png) | ![Board Settings](assets/preview-settings-board.png) |
 
-### Applicazione Desktop Windows (`Rust` · *Liquid Glass* Control Panel)
+### Applicazione Desktop Windows (`Rust` + `egui` · 8 Pagine *Liquid Glass* + *Material 3*)
 
 <div align="center">
   <img src="assets/preview-desktop-app.png" alt="Desk Panel Desktop Settings App" width="92%" />
@@ -45,20 +47,22 @@ L'interfaccia adotta un linguaggio visivo **Liquid Glass** progettato specificam
 
 ## Caratteristiche Principali
 
-- **7 Schermate Touch + Vista Dettaglio 60s**:
-  - **Home**: ora/data, stato connessione, meteo sintetico, mini-player con copertina, gauge ad arco `270°` per CPU e GPU, barre RAM/VRAM, traffico di rete con **Ping RTT (`ms`)** in tempo reale e utilizzo disco.
-  - **Dettaglio 60 secondi (Tap su CPU o GPU)**: grafico storico a doppia serie (carico `%` e temperatura `°C`), statistiche *Min / Media / Picco*, **barre individuali dei thread CPU** e telemetria dedicata GPU (Potenza `W`, VRAM `MB`, Clock `MHz`, Ventola `%`).
-  - **Musica + Copertina & Tinta Adattiva**: integrazione diretta con la sessione multimediale di Windows 11 (*Spotify*, *YouTube* e *YouTube Music* su browser), ritaglio automatico `1:1` senza bande nere, invio JPEG *una tantum* al cambio brano, alone colorato adattivo e slider volume dell'app musicale attiva.
-  - **Audio Deck CoreAudio**: mixer multi-canale verticale per **Master** e singole applicazioni Windows (`Chrome`, `Spotify`, `Discord`, ecc.) con controllo volume e *Mute* bidirezionale.
-  - **Meteo Open-Meteo**: condizioni attuali e previsioni a 5 giorni per qualsiasi città del mondo.
-  - **Shortcuts Touch (8 Azioni)**: griglia `4×2` personalizzabile da PC per aprire siti web su Chrome, lanciare applicazioni o eseguire azioni di sistema (*Muto Master*, *Screenshot*, *Blocca PC*).
-  - **Orologio StandBy, Swipe Touch & Controllo Hardware DK2**: navigazione touch con **swipe orizzontale** tra le schermate, sincronizzazione istantanea dell'ora locale dal PC (senza batteria RTC), attenuazione automatica della retroilluminazione MIPI-DSI e supporto ai pulsanti fisici **`USER1`** (*Muto istantaneo con notifica OSD*) e **`USER2`** (*StandBy → Buio totale `0%` backlight*).
-- **Servizio Windows Nativo in Rust (`desk_panel_agent.exe`)**:
-  - Architettura a doppio livello: in background gira come puro processo Win32 nella **System Tray** (`0%` GPU, menu contestuale rapido per *StandBy/Buio*, *Tema* e *PawnIO*); cliccando sull'icona nella Tray (o sul pulsante *App PC* sulla board) si apre il pannello nativo *Liquid Glass* che rilascia l'intera memoria grafica appena chiuso.
-  - **Sincronizzazione Automatica con Monitor PC & `Win+L`**: attenua in *Orologio StandBy* (o spegne a `0%`) il display della board non appena blocchi la sessione di Windows o il monitor del PC entra in sospensione, risvegliandolo all'istante al tuo ritorno.
-  - **Compatibilità Anti-Cheat (FACEIT / Vanguard)**: la lettura della temperatura CPU tramite *LibreHardwareMonitor + PawnIO* è **strettamente opzionale e spenta di default** (nessun processo helper né handle al driver aperto finché non viene attivata dall'utente).
+- **7 Schermate Swipe (Dock da 7 icone) + Vista Dettaglio 60s + Impostazioni**:
+  - **Home**: ora/data, stato connessione, meteo sintetico, mini-player con copertina, gauge ad arco `270°` per CPU e GPU, barre RAM/VRAM, traffico di rete con **Ping RTT (`ms`)** in tempo reale e utilizzo disco sommato sui dischi fisici.
+  - **Dettaglio 60 secondi (Tap su CPU o GPU)**: grafico storico a doppia serie (carico `%` e temperatura `°C`), statistiche *Min / Media / Picco*, **barre individuali dei thread CPU** / telemetria GPU (Potenza `W`, VRAM, Clock `MHz`, Ventola `%`) e **Top 5 processi CPU o VRAM NVIDIA** raccolti su domanda solo mentre la vista è aperta.
+  - **Musica + Copertina, Seek & Tinta Adattiva**: integrazione diretta con WinRT GSMTC (*Spotify*, *YouTube* e *YouTube Music*), controllo persistente anti-farfallio della copertina per 6 s al cambio brano, upscaling morbido per miniature piccole, barra interattiva **Seek** (`TryChangePlaybackPositionAsync`) e solo slider volume dell'app attiva.
+  - **Audio Deck CoreAudio**: mixer multi-canale verticale adattivo (mostra solo **Master** e applicazioni effettivamente attive) con fader a pillola e **pulsante muto con icona altoparlante**.
+  - **Meteo Open-Meteo per Coordinate**: ricerca città univoca con latitudine/longitudine, condizioni attuali, 4 tessere uniformi (*Umidità*, *Vento + direzione*, *Pioggia %*, *Alba · Tramonto*), **prossime ore** e previsioni a **5 giorni con probabilità di pioggia**.
+  - **Shortcuts Touch (8 Azioni)**: griglia `4×2` personalizzabile dall'app PC con **16 icone A8**, etichette categoria discrete, apertura siti/app e azioni di sistema (*Muto Master*, ***Muto Microfono***, *Play/Pausa*, *Screenshot*, *Blocca PC*, *Gestione attività*).
+  - **Gaming (RTSS Solo Lettura)**: FPS istantanei, media configurabile (`5 s` / `30 s` / `Sessione`), `1% low`, **grafico frametime 60 s**, nome gioco e durata sessione da `RTSSSharedMemoryV2` (con fallback CPU/GPU senza RTSS), apertura/chiusura automatica all'avvio del gioco e **luminosità piena in gioco** opzionale.
+  - **Modalità Notte, Orologio Ambient & Tasti Fisici DK2**: fascia oraria programmata (`23:00 -> 07:00`), tema **Automatico** (`Chiaro`/`Scuro` al cambio giorno/notte), attenuazione backlight MIPI-DSI, **`USER1`** configurabile (*Muto Master* o *Muto Microfono* con OSD) e **`USER2`** (*StandBy → Buio `0%`*).
+- **Servizio Windows Nativo in Rust (`desk_panel_agent.exe` `v1.2.0`)**:
+  - Architettura a doppio livello: in background gira come puro processo Win32 nella **System Tray** (`0%` GPU); cliccando sull'icona (o *App PC* sulla board) si apre la nuova interfaccia desktop a **8 pagine** (`Panoramica`, `Board`, `Aspetto`, `Schermo`, `Meteo`, `Azioni`, `Gaming`, `Sistema`) in stile *Liquid Glass* + *Material 3* con **Google Sans Flex**.
+  - **Pagina Board & Aggiornamento Firmware via LAN (`:7777`)**: diagnostica live della STM32MP157F-DK2 (`CPU`, `SoC °C`, `RAM`, `uptime`, `Wi-Fi dBm`), pulsanti *Riavvia pannello* / *Riavvia board* e invio **OTA verificato SHA-256** del binario `desk_panel` incluso nell'app.
+  - **Sincronizzazione Automatica con Monitor PC & `Win+L`**: allinea lo schermo della board al blocco di Windows o alla sospensione del monitor.
+  - **Compatibilità Anti-Cheat & Attività Pianificata senza UAC ripetuti**: l'helper opzionale *LibreHardwareMonitor + PawnIO* è **spento di default**; alla prima attivazione crea una sola volta tramite UAC l'attività pianificata protetta `DeskPanel CPU Temp` (eseguibile poi senza prompt UAC).
 - **Wi-Fi a Cavo Singolo, Auto-Discovery UDP (`:7777`) & Token LAN Opzionale**:
-  - Sulla scrivania basta **un solo cavo USB-C** (alimentazione `CN6`): l'agent sul PC (anche se collegato in Ethernet / Powerline) individua automaticamente l'IP della board in Wi-Fi tramite broadcast UDP, sincronizza in `< 40 ms` tutte le impostazioni (`PC ↔ Board`) e supporta un **codice di sicurezza LAN opzionale** per reti condivise.
+  - Sulla scrivania basta **un solo cavo USB-C** (`CN6`): discovery UDP raggruppato per host con fallback Wi-Fi ↔ USB (`CN7`), sincronizzazione `< 40 ms` e **codice di sicurezza LAN opzionale**.
 
 ---
 
@@ -94,14 +98,14 @@ flowchart LR
 │   ├── dist/                   # Binario ARM statico precompilato (desk_panel) pronto al deploy
 │   ├── lib/lvgl/               # Submodule LVGL v9.2.2
 │   ├── scripts/                # Script Linux per stop Weston, setup Wi-Fi e servizio systemd
-│   ├── src/                    # Sorgenti C (UI Liquid Glass, parser JSON, decoder JPEG, touch/backlight)
-│   └── tools/                  # Generatore font Inter con cifre tabulari (tnum) e icone A8
+│   ├── src/                    # Sorgenti C (UI Liquid Glass, parser JSON, OTA SHA-256, DRM/KMS + touch)
+│   └── tools/                  # Generatore font Google Sans Flex (tnum) e icone supersampled A8
 ├── installer/
 │   └── desk_panel.iss          # Script Inno Setup 6 per generare DeskPanel_Setup.exe
 ├── pc-agent/                   # Servizio nativo Windows & Pannello Desktop Liquid Glass in Rust
-│   ├── assets/                 # Icona .ico multi-risoluzione e font Inter TTF
+│   ├── assets/                 # Icona .ico multi-risoluzione e font Google Sans Flex TTF
 │   ├── pawnio-helper/          # Micro-helper opzionale .NET 8 per temperatura CPU (PawnIO)
-│   └── src/                    # Moduli Rust (daemon, tray, nvml, media, audio, weather, ui/)
+│   └── src/                    # Moduli Rust (daemon, gaming/RTSS, fw_ota, nvml, media, audio, weather, ui/)
 └── scripts/                    # Script PowerShell di build, simulazione rapida e deploy SSH
 ```
 
@@ -136,10 +140,10 @@ flowchart LR
 1. **Scrittura OpenSTLinux sulla microSD** (es. *SanDisk microSDHC 32 GB UHS-I*):
    - Imposta gli switch `SW1` sul retro su `OFF / OFF`, collega `CN6` (alimentazione) e `CN7` (dati al PC) e scrivi il layout `.tsv` dello *Starter Package* ST tramite **STM32CubeProgrammer** (procedura dettagliata in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md)).
    - Riporta `SW1` su `ON / ON` e riavvia la board.
-2. **Deploy del Firmware e Attivazione Servizio Automatico**:
-   Dal PC Windows, invia il binario statico ARM (`firmware/dist/desk_panel`) e attiva l'avvio automatico al boot con un solo comando:
+2. **Deploy del Firmware, Avvio Automatico e Rimozione Splash ST (opzionale)**:
+   Dal PC Windows, invia il binario statico ARM (`firmware/dist/desk_panel`), attiva il servizio all'avvio e nascondi in modo reversibile lo splash ST con un solo comando:
    ```powershell
-   .\scripts\deploy-board.ps1 <IP_BOARD> -InstallService -StartNow
+   .\scripts\deploy-board.ps1 <IP_BOARD> -InstallService -HideStSplash -StartNow
    ```
 3. **Configurazione Wi-Fi 2.4 GHz (Modalità 1 solo cavo)**:
    Dalla console seriale (`CN11`) o via SSH, esegui lo script incluso:
@@ -175,10 +179,11 @@ cd DeskPanel
 
 | Input sulla Board / Simulatore | Azione |
 | :--- | :--- |
-| **Swipe Orizzontale Sinistra / Destra** | Scorre tra le schermate principali (o torna alla Home da *Dettaglio* / *Impostazioni*) |
-| **Tap su card CPU / GPU** *(tasti `C` / `G`)* | Apre la vista **Dettaglio ultimi 60 secondi** |
+| **Swipe Orizzontale Sinistra / Destra** | Scorre tra le 7 schermate principali (`Home ↔ Musica ↔ Meteo ↔ Shortcuts ↔ Audio ↔ Gaming ↔ Orologio Ambient`) o torna alla Home da *Dettaglio* / *Impostazioni* |
+| **Tap su card CPU / GPU** *(tasti `C` / `G`)* | Apre la vista **Dettaglio ultimi 60 secondi** con **Top 5 processi CPU / VRAM** |
+| **Tasto `F`** *(solo Simulatore)* | Apre la schermata **Gaming** |
 | **Tap su `⚙`** *(tasto `S`)* | Apre/chiude le **Impostazioni** sulla board |
-| **Pulsante fisico `USER1`** *(tasto `M`)* | Attiva/disattiva il **Muto Audio Master** con notifica OSD |
+| **Pulsante fisico `USER1`** *(tasto `M`)* | Attiva/disattiva il **Muto Audio Master** oppure **Muto Microfono** (configurabile) con notifica OSD |
 | **Pulsante fisico `USER2`** *(tasto `B`)* | 1° tocco: **Orologio StandBy attenuato** · 2° tocco: **Buio totale (`0%`)** |
 | **Tasto `T` / `D`** *(solo Simulatore)* | Alterna tema Chiaro/Scuro (`T`) o modalità Demo (`D`) |
 
@@ -186,10 +191,11 @@ cd DeskPanel
 
 ## To Do / To Test
 
-Idee approvate da provare, non ancora in sviluppo (piano completo in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md), sezioni 8 e 9):
+Idee e ottimizzazioni future raccolte in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md) (sezioni 8 e 9):
 
-- [ ] **Riepilogo della partita** *(To Test)*: quando chiudi un gioco, la board mostra per qualche secondo FPS medi, 1% low, temperature massime e durata della sessione.
-- [ ] **Luminosità piena in gioco** *(To Test)*: durante la schermata Gaming la board ignora la modalità notte e torna a piena luminosità.
+- [ ] **Immagine Buildroot minima (Lotto F)** *(post-release)*: boot rapido su seconda microSD senza logo U-Boot/kernel ST, conservando intatta OpenSTLinux.
+- [ ] **Ottimizzazione CPU board (`< 30%` budget)** *(To Test)*: profilare rotazione software LVGL/DRM ed eliminare eventuali ridisegni superflui sulla Home.
+- [ ] **Riepilogo fine partita** *(To Test)*: card temporanea al termine di una sessione di gioco con FPS medi, `1% low`, picchi termici e durata.
 
 ---
 

@@ -18,7 +18,7 @@ typedef enum {
     DP_SCREEN_COUNT     = 9,
 } dp_screen_id_t;
 
-#define DP_DOCK_COUNT 6
+#define DP_DOCK_COUNT 7
 
 void dp_ui_shell_init(bool start_demo_mode);
 void dp_ui_shell_show_screen(dp_screen_id_t id);

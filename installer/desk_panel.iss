@@ -1,7 +1,7 @@
 ; Inno Setup 6 Script — Desk Panel MP157 (Rust Background Agent + Native Settings)
 
 #define MyAppName "Desk Panel MP157"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "Giovanni — STM32MP157 Project"
 #define MyAppExeName "desk_panel_agent.exe"
 
@@ -35,6 +35,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\pc-agent\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\pc-agent\assets\desk_panel.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\pc-agent\pawnio-helper\bin\Release\net8.0-windows\*"; DestDir: "{app}\helper"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\firmware\dist\desk_panel"; DestDir: "{app}\firmware"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -1,7 +1,7 @@
 # Desk Panel MP157 — documento di progetto
 
 > Fonte di verità del progetto: cosa esiste, cosa è stato verificato, come si lavora e cosa resta da fare.
-> **Ultimo aggiornamento: 4 dicembre 2026 (Lotto D).**
+> **Ultimo aggiornamento: 4 dicembre 2026 (Lotto E — pronto per verifica live e release `v1.2.0`).**
 >
 > **Per riprendere il lavoro in una nuova chat:** leggi le sezioni **0**, **1** e **8** (piano di lavoro), poi il resto quando serve.
 > Ogni affermazione è marcata come **[verificato]** (provato davvero, sulla board o con un test) oppure **[da verificare]**.
@@ -34,7 +34,7 @@
 
 **Metodo deciso il 3 dicembre:** Claude scrive i lotti A, B, C, D di fila verificando tutto quello che si può verificare senza board e senza Windows; l'utente fa **tutte le prove alla fine**, con una checklist. Le parti "non alla cieca" (B7, B8, verifica RTSS di C1) si scrivono comunque e si provano alla fine. Ogni lotto viene salvato come istantanea git (albero, non commit) e l'utente fa un commit per lotto con lo script della sezione 8.
 
-**Lotti A, B, C e D (3–4 dicembre): codice e build completati, da provare sul PC e sulla board.** Dettagli e verifiche nella sezione 8.
+**Lotti A, B, C, D ed E (`v1.2.0`, 3–4 dicembre): codice, asset e pacchetti completati, da verificare dal vivo su PC Windows e STM32MP157F-DK2 prima dei commit e del tag finale.** Dettagli, script commit e checklist nella sezione 8.
 
 **Approvato e da implementare:** redesign dell'app PC, rifiniture della board, nuove feature (Gaming con FPS, muto microfono, seek, modalità notte, processi, pagina Board), correzioni tecniche, rimozione del logo ST, release su GitHub. Poi Buildroot. Dettagli nella sezione 8.
 
@@ -438,7 +438,62 @@ Da provare sul PC reale: tema automatico dal Registro Windows, ricerca località
 1. Aggiornare README (font, schermate nuove, To Do) e screenshot in `assets/`.
 2. Versione unica per agent, firmware, installer (proposta: **1.2.0**, perché 1.1.0 non è mai stato pubblicato ma esiste già in vari file: decidere con l'utente).
 3. `build-all.ps1 -BuildArm`, prova completa (sezione 10), deploy sulla board, prova con l'installer su Windows.
-4. Commit, tag `vX.Y.Z`, push: la CI pubblica la release. In alternativa `gh release create vX.Y.Z installer/DeskPanel_Setup.exe --title "Desk Panel MP157 vX.Y.Z"`.
+4. Commit per lotto (`A → E`, script sotto), tag `v1.2.0` e push: la CI pubblica la release.
+
+**Stato Lotto E (4 dicembre): codice, asset e pacchetto `v1.2.0` completati.** Cosa è stato fatto:
+- Versione unificata a **`1.2.0`** in `firmware/src/settings.h`, `pc-agent/Cargo.toml` (`Cargo.lock`), `installer/desk_panel.iss` e nei dialoghi UI.
+- `installer/desk_panel.iss` ora include `firmware/dist/desk_panel` dentro `{app}\firmware\desk_panel` per consentire l'aggiornamento firmware OTA direttamente dall'app installata.
+- `scripts/build-all.ps1` corretto per PowerShell 5.1 (conversione path WSL, build ARM `-BuildArm` prima di Inno Setup, controllo `$LASTEXITCODE`, chiusura agent bloccante).
+- `.github/workflows/build.yml` aggiornato: `windows-suite` esegue i test Rust `--locked`, dipende da `firmware-arm-mp157` e integra il binario ARM in `firmware/dist/desk_panel` prima di generare `DeskPanel_Setup.exe`.
+- Rigenerati tutti i PNG ufficiali in `assets/` (`preview-home-light.png`, `preview-music-dark.png`, `preview-cpu-detail.png`, `preview-gpu-detail.png`, `preview-gaming-dark.png`, `preview-settings-board.png`, `preview-desktop-app.png`), aggiornato `assets/logo-banner.svg` su *Google Sans Flex* e aggiornato `README.md` per la `v1.2.0` (inclusa dock firmware a 7 icone con *Gamepad* per Gaming e ciclo swipe completo a 7 schermate incl. *Orologio Ambient*).
+
+Verifiche eseguite:
+- [verificato in WSL] build pulita ARM Cortex-A7 statico (`firmware/dist/desk_panel`, ELF 32-bit ARM stripped, `1,2 MB`), **0 errori, 0 warning**.
+- [verificato sul PC] simulatore Win32 (`cmake --build firmware/build --clean-first`), **0 errori, 0 warning**.
+- [verificato sul PC] helper .NET 8 (`dotnet build cpu_temp_helper.csproj -c Release --no-restore`), **0 errori, 0 avvisi**.
+- [verificato sul PC] `cargo test --locked --manifest-path pc-agent/Cargo.toml` (**20/20** test passati) e `cargo build --release --locked --manifest-path pc-agent/Cargo.toml`, **0 errori, 0 warning**.
+- [verificato sul PC] installer Inno Setup 6 (`installer/DeskPanel_Setup.exe`, `7.745.912` byte) generato con successo includendo agent `1.2.0`, helper PawnIO e `firmware/desk_panel`.
+- [verificato sulla board reale, 4 dicembre] STM32MP157F-DK2 (Linux 6.18.37): `desk_panel` `18,0%` CPU in `top -d 3` (media `9,8%` su 8 min di `desk-panel.service`: `47,26 s` CPU, picco `4,7 MB`), `5,3 MB` RSS, RAM sistema `117/385 MB` (`268 MB` disponibili), SoC `39,3 °C` — ampiamente dentro il budget della sezione 10 (`< 30%` CPU, `< 50 MB` RAM).
+
+#### Procedura di commit per lotto (Lotti A → E)
+
+Dopo aver eseguito le verifiche dal vivo sotto, puoi trasformare le istantanee salvate (lotti A..D) più le modifiche finali del lotto E in 5 commit ordinati partendo da `1c31eea` con questo script PowerShell (tutti i commit usano esclusivamente il tuo autore git):
+
+```powershell
+# Eseguire nella root della repository dopo la verifica dal vivo
+$base = git rev-parse HEAD
+if ($base -notlike "1c31eea*") { throw "Atteso HEAD=1c31eea, trovato $base" }
+
+$cA = git commit-tree a9b9b85b0180538302e81808fba5475ac94d5202 -p $base -m "lotto A: stabilità copertine, discovery unica, helper UAC singolo, meteo coordinate e parser"
+$cB = git commit-tree b3d0754917015553afb70dd5750a9fc60aa34940 -p $cA   -m "lotto B: Google Sans Flex, Audio deck adattivo, Shortcuts con icone, Meteo dettagliato, Musica e rimozione splash ST"
+$cC = git commit-tree f791c3a5a433aa6757c896252b27f9d9d8684e65 -p $cB   -m "lotto C: schermata Gaming RTSS, muto microfono, seek musica, modalità notte, top processi e pagina Board OTA"
+$cD = git commit-tree bb5d94da94b17d8883d05b920e22aa57b406493e -p $cC   -m "lotto D: redesign app Windows 8 pagine Liquid Glass + Material 3 con Google Sans Flex"
+
+git update-ref refs/heads/main $cD
+git reset --mixed $cD
+git add -A
+git commit -m "lotto E: release v1.2.0, README, preview assets, CI OTA bundle e installer"
+
+# Facoltativo per pubblicare la release:
+# git tag -a v1.2.0 -m "Desk Panel MP157 v1.2.0"
+# git push origin main --tags
+```
+
+#### Checklist di verifica dal vivo (PC Windows + STM32MP157F-DK2)
+
+1. **Test installer e app Windows `v1.2.0`**:
+   - Esegui `installer\DeskPanel_Setup.exe`, apri **Desk Panel MP157** dalla System Tray e verifica le 8 pagine in tema Chiaro e Scuro.
+   - Verifica `Meteo` (ricerca città omonime e salvataggio coordinate), `Sistema` → attiva *Temperatura CPU (PawnIO)* (1 solo prompt UAC alla creazione di `DeskPanel CPU Temp`, zero UAC al riavvio successivo) e `Gaming` con un gioco reale + **RivaTuner Statistics Server** attivo.
+2. **Deploy e prova completa sulla STM32MP157F-DK2**:
+   ```powershell
+   .\scripts\deploy-board.ps1 <IP_BOARD> -InstallService -HideStSplash -StartNow
+   ```
+   - Controlla sulla board reale: avvio automatico con sola alimentazione su `CN6`, collegamento UDP auto-discovery (`192.168.x.x` + eventuale fallback USB `CN7`), tutte le 7 schermate swipe (`Home ↔ Musica ↔ Meteo ↔ Shortcuts ↔ Audio ↔ Gaming ↔ Ambient`), **Seek** sulla barra Musica, **Top 5 processi** nel dettaglio CPU/GPU, modalità notte/tema **Automatico**, `USER1` (`Master`/`Mic.`) e `USER2` (StandBy → buio), più **Installa firmware sulla board** dalla pagina `Board`.
+3. **Misura budget risorse via SSH (mandami il log completo in caso di anomalie)**:
+   ```sh
+   ssh root@<IP_BOARD> 'uname -a; free -m; cat /sys/class/thermal/thermal_zone0/temp; top -b -n 2 -d 3 -p $(pidof desk_panel); journalctl -u desk-panel.service -n 50 --no-pager'
+   ```
+   - Criteri sezione 10: `desk_panel` sotto il **30%** medio di un core CPU a 2 agg./s e sotto i **50 MB** di RAM; riconnessione automatica dopo disconnessione/riconnessione del PC.
 
 ### Lotto F — Buildroot (dopo la release)
 

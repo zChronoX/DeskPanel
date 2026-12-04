@@ -288,12 +288,23 @@ typedef struct {
 
 static shell_ctx_t g_sh;
 
+static const dp_screen_id_t k_dock_screens[DP_DOCK_COUNT] = {
+    DP_SCREEN_HOME,
+    DP_SCREEN_MUSIC,
+    DP_SCREEN_WEATHER,
+    DP_SCREEN_SHORTCUTS,
+    DP_SCREEN_AUDIO,
+    DP_SCREEN_GAMING,
+    DP_SCREEN_AMBIENT,
+};
+
 static const lv_image_dsc_t *k_dock_icons[DP_DOCK_COUNT] = {
     &ic_dock_home,
     &ic_dock_music,
     &ic_dock_weather,
     &ic_dock_shortcuts,
     &ic_dock_audio,
+    &ic_sc_gamepad,
     &ic_dock_clock,
 };
 
@@ -701,8 +712,12 @@ static void show_osd_toast(const char *msg)
 static void on_dock_btn_clicked(lv_event_t *e)
 {
     int idx = (int)(intptr_t)lv_event_get_user_data(e);
+    if (idx < 0 || idx >= DP_DOCK_COUNT) {
+        return;
+    }
     g_sh.auto_entered_ambient = false;
-    dp_ui_shell_show_screen((dp_screen_id_t)idx);
+    g_sh.auto_entered_gaming  = false;
+    dp_ui_shell_show_screen(k_dock_screens[idx]);
 }
 
 static void on_home_nav(int idx)
@@ -2191,8 +2206,8 @@ static void build_gaming_view(lv_obj_t *parent)
 static void build_dock(lv_obj_t *parent)
 {
     g_sh.dock = lv_obj_create(parent);
-    lv_obj_set_size(g_sh.dock, 316, 56);
-    lv_obj_set_pos(g_sh.dock, (DP_SCREEN_W - 316) / 2, DP_SCREEN_H - 56 - 12);
+    lv_obj_set_size(g_sh.dock, 366, 56);
+    lv_obj_set_pos(g_sh.dock, (DP_SCREEN_W - 366) / 2, DP_SCREEN_H - 56 - 12);
 
     for (int i = 0; i < DP_DOCK_COUNT; i++) {
         lv_obj_t *btn = lv_obj_create(g_sh.dock);
@@ -3046,8 +3061,8 @@ static void refresh_dock_theme(const dp_palette_t *p)
     dp_style_glass_panel(g_sh.dock, p, 28);
 
     for (int i = 0; i < DP_DOCK_COUNT; i++) {
-        bool active = ((int)g_sh.active_screen == i) ||
-                      (i == 0 && g_sh.active_screen == DP_SCREEN_DETAIL);
+        bool active = (g_sh.active_screen == k_dock_screens[i]) ||
+                      (k_dock_screens[i] == DP_SCREEN_HOME && g_sh.active_screen == DP_SCREEN_DETAIL);
         if (active) {
             lv_obj_set_style_bg_color(g_sh.dock_pills[i], p->acc, 0);
             lv_obj_set_style_bg_opa(g_sh.dock_pills[i], LV_OPA_COVER, 0);
@@ -3945,13 +3960,6 @@ static void on_screen_gesture_cb(lv_event_t *e)
         return;
     }
 
-    if (g_sh.active_screen == DP_SCREEN_AMBIENT) {
-        g_sh.auto_entered_ambient = false;
-        lv_indev_wait_release(indev);
-        dp_ui_shell_show_screen(g_sh.prev_non_ambient);
-        return;
-    }
-
     if (g_sh.active_screen == DP_SCREEN_DETAIL || g_sh.active_screen == DP_SCREEN_SETTINGS) {
         if (dir == LV_DIR_RIGHT) {
             lv_indev_wait_release(indev);
@@ -3960,24 +3968,22 @@ static void on_screen_gesture_cb(lv_event_t *e)
         return;
     }
 
-    /* Ciclo sulle 6 schermate operative (Home, Musica, Meteo, Shortcuts, Audio, Gaming) */
-    static const dp_screen_id_t k_cycle[6] = {
-        DP_SCREEN_HOME, DP_SCREEN_MUSIC, DP_SCREEN_WEATHER,
-        DP_SCREEN_SHORTCUTS, DP_SCREEN_AUDIO, DP_SCREEN_GAMING,
-    };
+    /* Ciclo sulle 7 schermate della dock (Home, Musica, Meteo, Shortcuts, Audio, Gaming, Ambient) */
     int pos = -1;
-    for (int i = 0; i < 6; i++) {
-        if (g_sh.active_screen == k_cycle[i]) {
+    for (int i = 0; i < DP_DOCK_COUNT; i++) {
+        if (g_sh.active_screen == k_dock_screens[i]) {
             pos = i;
             break;
         }
     }
     if (pos >= 0) {
-        int next = (dir == LV_DIR_LEFT) ? ((pos + 1) % 6) : ((pos + 5) % 6);
+        int next = (dir == LV_DIR_LEFT)
+                       ? ((pos + 1) % DP_DOCK_COUNT)
+                       : ((pos + DP_DOCK_COUNT - 1) % DP_DOCK_COUNT);
         g_sh.auto_entered_ambient = false;
         g_sh.auto_entered_gaming  = false;
         lv_indev_wait_release(indev);
-        dp_ui_shell_show_screen(k_cycle[next]);
+        dp_ui_shell_show_screen(k_dock_screens[next]);
     }
 }
 
@@ -4211,7 +4217,7 @@ void dp_ui_shell_handle_key(uint32_t key)
         }
         dp_ui_home_update_metrics(&g_sh.last_metrics, g_sh.connected, g_sh.demo_mode && !g_sh.connected);
         update_live_views(&g_sh.last_metrics);
-    } else if (key >= '1' && key <= '8') {
-        dp_ui_shell_show_screen((dp_screen_id_t)(key - '1'));
+    } else if (key >= '1' && key <= '7') {
+        dp_ui_shell_show_screen(k_dock_screens[key - '1']);
     }
 }

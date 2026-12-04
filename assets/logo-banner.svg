@@ -45,15 +45,15 @@
   <circle cx="147" cy="144" r="8" fill="#129458" stroke="#FFFFFF" stroke-width="3"/>
 
   <!-- Typography & Pill Badges -->
-  <text x="198" y="86" fill="#0E2238" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.8">
+  <text x="198" y="86" fill="#0E2238" font-family="'Google Sans Flex', 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="34" font-weight="500" letter-spacing="-0.8">
     Desk Panel MP157
   </text>
-  <text x="199" y="116" fill="#4B627C" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="400">
+  <text x="199" y="116" fill="#4B627C" font-family="'Google Sans Flex', 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="400">
     Liquid Glass PC Telemetry, Audio Deck &amp; Media Control on STM32MP157F-DK2
   </text>
 
   <!-- Feature Pills -->
-  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600">
+  <g font-family="'Google Sans Flex', 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="500">
     <rect x="198" y="136" width="136" height="28" rx="14" fill="#FFFFFF" fill-opacity="0.82" stroke="#FFFFFF"/>
     <text x="266" y="154" text-anchor="middle" fill="#0A6CF0">STM32MP157F-DK2</text>
 
