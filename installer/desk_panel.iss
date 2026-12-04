@@ -1,7 +1,7 @@
 ; Inno Setup 6 Script — Desk Panel MP157 (Rust Background Agent + Native Settings)
 
 #define MyAppName "Desk Panel MP157"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.2.1"
 #define MyAppPublisher "Giovanni — STM32MP157 Project"
 #define MyAppExeName "desk_panel_agent.exe"
 

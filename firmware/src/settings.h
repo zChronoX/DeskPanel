@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DP_FW_VERSION "1.2.0"
+#define DP_FW_VERSION "1.2.1"
 
 typedef enum {
     DP_ACCENT_ICE      = 0,

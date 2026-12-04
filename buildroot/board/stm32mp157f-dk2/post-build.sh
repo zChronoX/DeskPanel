@@ -4,9 +4,22 @@ set -eu
 EXT_DP="${BR2_EXTERNAL_DESK_PANEL_MP157_PATH:-$(cd "$(dirname "$0")/../.." && pwd)}"
 DP_STAGE_DIR="${DP_STAGE_DIR:-$EXT_DP/staged_payload}"
 
-# 1. Rimozione splash/logo/cursore kernel in extlinux.conf
+# 1. extlinux.conf: device tree Desk Panel (pulsanti USER1/USER2 + touch, vedi dts/) e
+#    rimozione splash/logo/cursore kernel. Il post-build ST mette in extlinux il device tree
+#    del kernel (stm32mp157f-dk2.dtb, che resta in /boot come riserva): va sostituito col nostro.
 EXTLINUX_PATH="${TARGET_DIR}/boot/extlinux/extlinux.conf"
+DP_DTB="stm32mp157f-dk2-deskpanel.dtb"
+if [ ! -f "${TARGET_DIR}/boot/${DP_DTB}" ]; then
+    echo "ERRORE: device tree ${DP_DTB} mancante in ${TARGET_DIR}/boot" >&2
+    exit 1
+fi
 if [ -f "$EXTLINUX_PATH" ]; then
+    sed -i -e "s|^label .*|label stm32mp157f-dk2-deskpanel-buildroot|" \
+           -e "s|^\([[:space:]]*devicetree\).*|\1 /boot/${DP_DTB}|" "$EXTLINUX_PATH"
+    if ! grep -q "devicetree /boot/${DP_DTB}" "$EXTLINUX_PATH"; then
+        echo "ERRORE: extlinux.conf senza devicetree ${DP_DTB}" >&2
+        exit 1
+    fi
     if ! grep -q 'logo\.nologo' "$EXTLINUX_PATH"; then
         sed -i '/^[[:space:]]*append / s/$/ quiet logo.nologo vt.global_cursor_default=0/' "$EXTLINUX_PATH"
     fi

@@ -77,11 +77,13 @@ make -C "$WS/buildroot" O="$OUT" \
     BR2_EXTERNAL="$WS/buildroot-external-st:$WS/external-desk-panel" \
     desk_panel_stm32mp157f_dk2_defconfig
 
-# Buildroot non ricompila il kernel quando cambia linux.fragment: se l'impronta del
-# fragment e' diversa da quella dell'ultima build riuscita, il kernel riparte da zero.
+# Buildroot non ricompila il kernel quando cambiano linux.fragment o il device tree: se
+# l'impronta di questi file (e del defconfig) e' diversa da quella dell'ultima build
+# riuscita, il kernel riparte da zero.
 FRAG="$WS/external-desk-panel/board/stm32mp157f-dk2/linux.fragment"
 FRAG_SUM_FILE="$OUT/.dp_linux_fragment.sha256"
-FRAG_SUM="$(sha256sum "$FRAG" | cut -d' ' -f1)"
+FRAG_SUM="$(cat "$FRAG" "$WS/external-desk-panel/board/stm32mp157f-dk2/dts/st/"*.dts \
+    "$WS/external-desk-panel/configs/desk_panel_stm32mp157f_dk2_defconfig" | sha256sum | cut -d' ' -f1)"
 LINUX_CFG="$OUT/build/linux-custom/.config"
 # Kernel gia' configurato dopo l'ultima modifica del fragment (build precedente interrotta
 # piu' avanti): non serve ricompilarlo di nuovo, basta registrarne l'impronta.
@@ -146,7 +148,11 @@ if ($erc -ne 0) { throw "Esportazione immagini Buildroot fallita." }
 # Con -WifiSsid/-WifiPsk l'immagine contiene la chiave della rete di casa: lo zip prende un nome
 # diverso, cosi' non si confonde con quello da pubblicare nella release (che va compilato senza).
 $withWifi = [bool]($WifiSsid -and $WifiPsk)
-$zipName = if ($withWifi) { "DeskPanel-MP157-Buildroot-v1.2.0-PRIVATA-wifi.zip" } else { "DeskPanel-MP157-Buildroot-v1.2.0.zip" }
+# Versione unica del progetto: quella del firmware (firmware/src/settings.h)
+$verMatch = Select-String -Path (Join-Path $RepoRoot "firmware\src\settings.h") -Pattern 'DP_FW_VERSION "([^"]+)"'
+if (-not $verMatch) { throw "DP_FW_VERSION non trovata in firmware\src\settings.h" }
+$ver = $verMatch.Matches[0].Groups[1].Value
+$zipName = if ($withWifi) { "DeskPanel-MP157-Buildroot-v$ver-PRIVATA-wifi.zip" } else { "DeskPanel-MP157-Buildroot-v$ver.zip" }
 $zipPath = Join-Path $distDir $zipName
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path "$flashDir\*" -DestinationPath $zipPath -CompressionLevel Optimal

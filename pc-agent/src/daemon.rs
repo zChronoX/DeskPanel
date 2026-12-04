@@ -893,6 +893,19 @@ fn handle_board_cmd(
             d.ip = cmd.get("ip").and_then(|v| v.as_str()).unwrap_or("").to_string();
             d.iface = cmd.get("iface").and_then(|v| v.as_str()).unwrap_or("").to_string();
             d.wifi_dbm = cmd.get("wifi_dbm").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            // Dopo l'OTA il pannello si riavvia subito: la conferma "done" puo' perdersi con la
+            // connessione. Se la board, ricollegata, riporta la versione dell'app, l'installazione
+            // e' riuscita (il binario viene sostituito solo dopo la verifica SHA-256).
+            {
+                let mut ota = sh.fw_ota.lock_ok();
+                if ota.state == "verifying" && !d.fw.is_empty() && d.fw == env!("CARGO_PKG_VERSION") {
+                    *ota = FwOtaStatus {
+                        state: "done".into(),
+                        pct: 100,
+                        message: "Firmware installato e verificato con SHA-256".into(),
+                    };
+                }
+            }
             *sh.board_diag.lock_ok() = d;
         }
         "fw_status" => {

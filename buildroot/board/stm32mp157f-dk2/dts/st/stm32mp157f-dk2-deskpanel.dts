@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: (GPL-2.0-only OR BSD-3-Clause)
+/*
+ * Desk Panel MP157 - device tree Linux per STM32MP157F-DK2 su Buildroot.
+ *
+ * Parte dal device tree del kernel ST (st/stm32mp157f-dk2.dts) e lo allinea a quello di
+ * OpenSTLinux, dove touch e pulsanti funzionano:
+ * - pulsanti USER1 (PA14) e USER2 (PA13) come gpio-keys: il device tree del kernel non li
+ *   definisce, quindi su Buildroot non esisteva nessun dispositivo di input per loro.
+ *   Codici scelti per il firmware: BTN_0 = USER1 (muto), BTN_1 = USER2 (StandBy / buio).
+ *   PA13 e' anche il LED rosso LD6 in OpenSTLinux; qui non e' usato come LED.
+ * - touchscreen FT6236: all'avvio il kernel non lo agganciava mai (nessun errore, nessun rinvio),
+ *   mentre "echo 0-0038 > /sys/bus/i2c/drivers/edt_ft5x06/bind" lo fa comparire subito
+ *   [verificato sulla board, 4 dicembre]. Tolti:
+ *   - "panel": per fw_devlink rende il touch dipendente dal pannello DSI (supplier
+ *     mipi-dsi:5a000000.dsi.0), creato tardi dal DSI; il driver edt-ft5x06 non usa la proprieta';
+ *   - "interrupt-controller": assente in OpenSTLinux e nella DK2 rev. C (st/stm32mp157c-dk2.dts).
+ *   Come riserva, /etc/init.d/S20desk-panel aggancia il touch a mano se il kernel non l'ha fatto.
+ */
+
+/*
+ * Il file sta in dts/st/: Buildroot lo copia in arch/arm/boot/dts/st/ del kernel. Nella
+ * cartella principale dei device tree il kernel 6.6 non sa compilarlo ("No rule to make target").
+ */
+#include "stm32mp157f-dk2.dts"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+
+/ {
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		button-user-1 {
+			label = "User-1";
+			linux,code = <BTN_0>;
+			gpios = <&gpioa 14 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		};
+
+		button-user-2 {
+			label = "User-2";
+			linux,code = <BTN_1>;
+			gpios = <&gpioa 13 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		};
+	};
+};
+
+&{/soc/bus@5c007000/i2c@40012000/touchscreen@38} {
+	/delete-property/ interrupt-controller;
+	/delete-property/ panel;
+};
