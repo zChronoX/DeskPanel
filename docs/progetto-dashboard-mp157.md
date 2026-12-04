@@ -1,7 +1,7 @@
 # Desk Panel MP157 — documento di progetto
 
 > Fonte di verità del progetto: cosa esiste, cosa è stato verificato, come si lavora e cosa resta da fare.
-> **Ultimo aggiornamento: 4 dicembre 2026 (Lotto C).**
+> **Ultimo aggiornamento: 4 dicembre 2026 (Lotto D).**
 >
 > **Per riprendere il lavoro in una nuova chat:** leggi le sezioni **0**, **1** e **8** (piano di lavoro), poi il resto quando serve.
 > Ogni affermazione è marcata come **[verificato]** (provato davvero, sulla board o con un test) oppure **[da verificare]**.
@@ -21,7 +21,7 @@
 
 ---
 
-## 1. Stato attuale in breve (3 dicembre 2026)
+## 1. Stato attuale in breve (4 dicembre 2026)
 
 **Funziona [verificato sulla board reale, 2 dicembre]:**
 - Board STM32MP157F-DK2 con **OpenSTLinux** (Starter Package v7.0.0, kernel 6.18) su **microSD SanDisk 32 GB**.
@@ -34,7 +34,7 @@
 
 **Metodo deciso il 3 dicembre:** Claude scrive i lotti A, B, C, D di fila verificando tutto quello che si può verificare senza board e senza Windows; l'utente fa **tutte le prove alla fine**, con una checklist. Le parti "non alla cieca" (B7, B8, verifica RTSS di C1) si scrivono comunque e si provano alla fine. Ogni lotto viene salvato come istantanea git (albero, non commit) e l'utente fa un commit per lotto con lo script della sezione 8.
 
-**Lotti A, B e C (3–4 dicembre): codice e build completati, da provare sulla board.** Dettagli e verifiche nella sezione 8.
+**Lotti A, B, C e D (3–4 dicembre): codice e build completati, da provare sul PC e sulla board.** Dettagli e verifiche nella sezione 8.
 
 **Approvato e da implementare:** redesign dell'app PC, rifiniture della board, nuove feature (Gaming con FPS, muto microfono, seek, modalità notte, processi, pagina Board), correzioni tecniche, rimozione del logo ST, release su GitHub. Poi Buildroot. Dettagli nella sezione 8.
 
@@ -421,6 +421,17 @@ Componenti da costruire una volta e riusare: card di vetro con lista raggruppata
 Nuove opzioni rispetto a oggi: tema **Automatico** (segue la modalità notte), modalità notte (C4), media FPS e apertura automatica Gaming (C1), icone degli shortcut (B3), meteo per coordinate (A6), pagina Board (C6).
 
 Sparisce lo sfondo arcobaleno attuale.
+
+**Stato Lotto D (4 dicembre): codice completato.** Cosa è stato fatto:
+- Rimossi `pc-agent/assets/fonts/Inter-*.ttf`; l'app desktop usa esclusivamente `GoogleSansFlex-{Light,Regular,Medium}.ttf` (pesi 300/400/500 con `tnum`).
+- Nuovi moduli `pc-agent/src/ui/theme.rs` (palette *Liquid Glass* Chiara/Scura calibrata su azzurro ghiaccio / blu notte profondo senza sfondo arcobaleno, componente `glass_card`, `group_row` con a capo anti-sovrapposizione, switch/pulsanti/slider/segmentati Material 3, chip di stato e `draw_board_mini_preview`) e `pc-agent/src/ui/icons.rs` (icone vettoriali per sidebar, 16 icone shortcut, luna/sole, ricerca, frecce rete e sparkline).
+- `pc-agent/src/ui/mod.rs`: finestra predefinita `1120×720` (minimo `960×640`), rilevamento automatico tema chiaro/scuro di Windows dal Registro, modalità `--demo --dump-ui` e 8 pagine (`Panoramica`, `Board`, `Aspetto`, `Schermo`, `Meteo`, `Azioni`, `Gaming`, `Sistema`) con controlli per tutte le funzioni dei Lotti A–C.
+
+Verifiche eseguite:
+- [verificato sul PC] `cargo test --locked --manifest-path pc-agent/Cargo.toml` (20/20 test passati) e `cargo build --release --locked --manifest-path pc-agent/Cargo.toml`, **0 errori, 0 warning**.
+- [verificato sul PC] generati con `--dump-ui --demo` gli screenshot di tutte le 8 pagine in tema Chiaro e delle schermate chiave in tema Scuro, ispezionati visivamente (allineamento, pesi tipografici, nessuna sovrapposizione testo/controlli, nessuna glifo mancante).
+
+Da provare sul PC reale: tema automatico dal Registro Windows, ricerca località Open-Meteo, modifica live e test dei pulsanti/slider/shortcut con board connessa, e avvio OTA dalla pagina `Board`.
 
 ### Lotto E — Release
 
