@@ -61,6 +61,16 @@ pub struct AgentConfig {
     pub pc_power_sync: i32, // 0 = Off, 1 = StandBy attenuato, 2 = Buio totale (0%)
     #[serde(default = "default_city")]
     pub city: String,
+    /// Regione, paese e coordinate della citta' scelta (vuoti nelle configurazioni vecchie:
+    /// l'agent li completa da solo cercando il nome al primo avvio)
+    #[serde(default)]
+    pub city_admin1: String,
+    #[serde(default)]
+    pub city_country: String,
+    #[serde(default)]
+    pub city_lat: Option<f64>,
+    #[serde(default)]
+    pub city_lon: Option<f64>,
     #[serde(default = "default_interval")]
     pub interval: f64,
     #[serde(default)]
@@ -108,6 +118,10 @@ impl Default for AgentConfig {
             lan_token: String::new(),
             pc_power_sync: default_pc_power_sync(),
             city: default_city(),
+            city_admin1: String::new(),
+            city_country: String::new(),
+            city_lat: None,
+            city_lon: None,
             interval: default_interval(),
             cpu_temp: false,
             shortcuts: default_shortcuts(),
@@ -117,6 +131,31 @@ impl Default for AgentConfig {
 }
 
 impl AgentConfig {
+    pub fn weather_location(&self) -> crate::weather::WeatherLocation {
+        crate::weather::WeatherLocation {
+            name: self.city.clone(),
+            coords: self.city_lat.zip(self.city_lon),
+        }
+    }
+
+    /// Salva la citta' trovata dalla ricerca (nome, regione, paese, coordinate)
+    pub fn set_city_from(&mut self, c: &crate::weather::CitySearchResult) {
+        self.city = c.name.clone();
+        self.city_admin1 = c.admin1.clone();
+        self.city_country = c.country.clone();
+        self.city_lat = Some(c.latitude);
+        self.city_lon = Some(c.longitude);
+    }
+
+    /// Solo il nome (comando "set_city" dalla board): le coordinate si ritrovano cercandolo
+    pub fn set_city_name_only(&mut self, name: &str) {
+        self.city = name.to_string();
+        self.city_admin1.clear();
+        self.city_country.clear();
+        self.city_lat = None;
+        self.city_lon = None;
+    }
+
     pub fn normalize(&mut self) {
         self.lan_token = self
             .lan_token
@@ -142,6 +181,14 @@ impl AgentConfig {
         self.interval = self.interval.clamp(0.2, 5.0);
         if self.city.trim().is_empty() {
             self.city = "Catania".to_string();
+            self.city_lat = None;
+            self.city_lon = None;
+        }
+        let coords_ok = matches!((self.city_lat, self.city_lon),
+            (Some(la), Some(lo)) if (-90.0..=90.0).contains(&la) && (-180.0..=180.0).contains(&lo));
+        if !coords_ok {
+            self.city_lat = None;
+            self.city_lon = None;
         }
         self.board.brightness = self.board.brightness.clamp(20, 100);
         self.board.accent = self.board.accent.clamp(0, 5);
@@ -155,13 +202,18 @@ impl AgentConfig {
     }
 }
 
-pub fn config_file_path() -> PathBuf {
+/// Cartella dei file dell'agent (%APPDATA%\DeskPanelMP157), creata se manca
+pub fn config_dir() -> PathBuf {
     if let Ok(appdata) = env::var("APPDATA") {
         let dir = PathBuf::from(appdata).join("DeskPanelMP157");
         let _ = fs::create_dir_all(&dir);
-        return dir.join("agent_config.json");
+        return dir;
     }
-    PathBuf::from("agent_config.json")
+    PathBuf::from(".")
+}
+
+pub fn config_file_path() -> PathBuf {
+    config_dir().join("agent_config.json")
 }
 
 pub fn load_config() -> AgentConfig {
@@ -271,12 +323,7 @@ pub fn set_autostart_enabled(enable: bool) -> bool {
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct DiscoveredBoard {
-    pub ip: String,
-    pub port: u16,
-    pub host: String,
-}
+pub use crate::discovery_logic::DiscoveredBoard;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LivePreview {

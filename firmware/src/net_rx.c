@@ -36,10 +36,12 @@
 #include "lvgl.h"
 #include "settings.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
-static volatile bool g_running = false;
+/* Letto dal thread di rete e scritto da start/stop: atomico per evitare una data race */
+static atomic_bool g_running = false;
 static uint16_t g_port = 7777;
 static sock_t g_listen_sock = INVALID_SOCK;
 static sock_t g_udp_sock    = INVALID_SOCK;
@@ -52,6 +54,8 @@ static bool               g_has_cfg_cmd = false;
 static bool               g_client_connected = false;
 static bool               g_just_connected = false;
 static uint32_t           g_last_rx_ms = 0;
+/* Copia del token LAN usata dal thread di rete: il thread UI la aggiorna con dp_net_rx_set_token() */
+static char               g_req_token[24] = "";
 
 static uint32_t rx_now_ms(void)
 {
@@ -80,7 +84,10 @@ static void lock_leave(void) { pthread_mutex_unlock(&g_lock); }
 
 static void handle_line(const char *line)
 {
-    const char *req_tok = dp_settings_get()->lan_token;
+    char req_tok[sizeof(g_req_token)];
+    lock_enter();
+    memcpy(req_tok, g_req_token, sizeof(req_tok));
+    lock_leave();
 
     dp_board_cfg_cmd_t ccmd;
     if (dp_parse_board_cfg_cmd(line, &ccmd)) {
@@ -304,6 +311,7 @@ bool dp_net_rx_start(uint16_t port)
 
     lock_init();
     g_port = port;
+    dp_net_rx_set_token(dp_settings_get()->lan_token);
 
     g_listen_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (g_listen_sock == INVALID_SOCK) {
@@ -365,6 +373,17 @@ void dp_net_rx_stop(void)
         return;
     }
     g_running = false;
+    /* Prima si aspetta il thread di rete (esce entro il timeout di select, 200 ms), poi si
+     * chiudono i socket: chiuderli mentre il thread li usa portava select() su un fd -1 (abort) */
+#ifdef _WIN32
+    if (g_thread) {
+        WaitForSingleObject(g_thread, 1000);
+        CloseHandle(g_thread);
+        g_thread = NULL;
+    }
+#else
+    pthread_join(g_thread, NULL);
+#endif
     if (g_listen_sock != INVALID_SOCK) {
         close_sock(g_listen_sock);
         g_listen_sock = INVALID_SOCK;
@@ -374,15 +393,8 @@ void dp_net_rx_stop(void)
         g_udp_sock = INVALID_SOCK;
     }
 #ifdef _WIN32
-    if (g_thread) {
-        WaitForSingleObject(g_thread, 1000);
-        CloseHandle(g_thread);
-        g_thread = NULL;
-    }
     DeleteCriticalSection(&g_lock);
     WSACleanup();
-#else
-    pthread_join(g_thread, NULL);
 #endif
 }
 
@@ -418,6 +430,13 @@ bool dp_net_rx_poll_cfg_cmd(dp_board_cfg_cmd_t *out)
     }
     lock_leave();
     return got;
+}
+
+void dp_net_rx_set_token(const char *token)
+{
+    lock_enter();
+    snprintf(g_req_token, sizeof(g_req_token), "%s", token ? token : "");
+    lock_leave();
 }
 
 bool dp_net_send_cmd(const char *json_cmd)

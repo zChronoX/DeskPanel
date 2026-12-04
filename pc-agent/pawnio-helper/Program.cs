@@ -104,6 +104,23 @@ internal static class Program
         t.Start();
     }
 
+    /*
+     * Avvio dall'attivita' pianificata "DeskPanel CPU Temp": la riga di comando e' fissa, quindi
+     * il PID dell'agent arriva da un file scritto dall'agent subito prima di "schtasks /run".
+     */
+    private static int ReadPidFile(string path)
+    {
+        try
+        {
+            string txt = File.ReadAllText(path).Trim();
+            return int.TryParse(txt, NumberStyles.Integer, CultureInfo.InvariantCulture, out int pid) ? pid : 0;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
     public static int Main(string[] args)
     {
         int port = 8767;
@@ -114,6 +131,7 @@ internal static class Program
             if (args[i] == "--once") once = true;
             else if (args[i] == "--port" && i + 1 < args.Length && int.TryParse(args[i + 1], out int p)) port = p;
             else if (args[i] == "--parent-pid" && i + 1 < args.Length && int.TryParse(args[i + 1], out int pp)) parentPid = pp;
+            else if (args[i] == "--parent-pid-file" && i + 1 < args.Length) parentPid = ReadPidFile(args[i + 1]);
         }
 
         var computer = new Computer { IsCpuEnabled = true };

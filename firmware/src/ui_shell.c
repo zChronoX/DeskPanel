@@ -287,12 +287,13 @@ static lv_obj_t *make_pill_option(lv_obj_t *parent, int32_t x, int32_t y, int32_
 static void sync_agent_params(void)
 {
     const dp_settings_t *cfg = dp_settings_get();
-    char cmd[384];
+    char tok[64];
+    char cmd[448];
     snprintf(cmd, sizeof(cmd),
              "{\"cmd\":\"board_state\",\"token\":\"%s\",\"theme\":%d,\"accent\":%d,\"lang\":%d,"
              "\"brightness\":%d,\"auto_ambient\":%d,\"warn_temp_c\":%d,"
              "\"interval_idx\":%d,\"interval\":%.1f,\"cpu_temp\":%s,\"flip_180\":%s}",
-             cfg->lan_token,
+             dp_json_escape(tok, sizeof(tok), cfg->lan_token),
              cfg->theme_mode, cfg->accent, cfg->lang,
              cfg->brightness, cfg->auto_ambient, cfg->warn_temp_c,
              cfg->interval_idx, dp_settings_interval_sec(cfg->interval_idx),
@@ -303,9 +304,11 @@ static void sync_agent_params(void)
 
 static void send_media_cmd(const char *action)
 {
-    char cmd[160];
+    char tok[64], act[48];
+    char cmd[192];
     snprintf(cmd, sizeof(cmd), "{\"cmd\":\"media\",\"token\":\"%s\",\"action\":\"%s\"}",
-             dp_settings_get()->lan_token, action);
+             dp_json_escape(tok, sizeof(tok), dp_settings_get()->lan_token),
+             dp_json_escape(act, sizeof(act), action));
     dp_net_send_cmd(cmd);
 }
 
@@ -314,9 +317,11 @@ static void send_audio_vol_cmd(const char *target_id, int vol)
     if (!target_id || !target_id[0]) {
         return;
     }
-    char cmd[160];
+    char tok[64], tid[96];
+    char cmd[224];
     snprintf(cmd, sizeof(cmd), "{\"cmd\":\"audio\",\"token\":\"%s\",\"target\":\"%s\",\"vol\":%d}",
-             dp_settings_get()->lan_token, target_id, vol);
+             dp_json_escape(tok, sizeof(tok), dp_settings_get()->lan_token),
+             dp_json_escape(tid, sizeof(tid), target_id), vol);
     dp_net_send_cmd(cmd);
 }
 
@@ -325,19 +330,22 @@ static void send_audio_mute_cmd(const char *target_id)
     if (!target_id || !target_id[0]) {
         return;
     }
-    char cmd[160];
+    char tok[64], tid[96];
+    char cmd[224];
     snprintf(cmd, sizeof(cmd),
              "{\"cmd\":\"audio\",\"token\":\"%s\",\"target\":\"%s\",\"toggle_mute\":true}",
-             dp_settings_get()->lan_token, target_id);
+             dp_json_escape(tok, sizeof(tok), dp_settings_get()->lan_token),
+             dp_json_escape(tid, sizeof(tid), target_id));
     dp_net_send_cmd(cmd);
 }
 
 static void on_open_web_config_cb(lv_event_t *e)
 {
     (void)e;
+    char tok[64];
     char cmd[128];
     snprintf(cmd, sizeof(cmd), "{\"cmd\":\"open_web_config\",\"token\":\"%s\"}",
-             dp_settings_get()->lan_token);
+             dp_json_escape(tok, sizeof(tok), dp_settings_get()->lan_token));
     dp_net_send_cmd(cmd);
 }
 
@@ -540,9 +548,11 @@ static void on_shortcut_tile_clicked(lv_event_t *e)
     if (idx < 0 || idx >= DP_SHORTCUT_MAX || !g_sh.sc_ids[idx][0]) {
         return;
     }
-    char cmd[144];
+    char tok[64], sid[48];
+    char cmd[176];
     snprintf(cmd, sizeof(cmd), "{\"cmd\":\"shortcut\",\"token\":\"%s\",\"id\":\"%s\"}",
-             dp_settings_get()->lan_token, g_sh.sc_ids[idx]);
+             dp_json_escape(tok, sizeof(tok), dp_settings_get()->lan_token),
+             dp_json_escape(sid, sizeof(sid), g_sh.sc_ids[idx]));
     dp_net_send_cmd(cmd);
 }
 
@@ -2329,6 +2339,7 @@ static void apply_remote_board_cfg(const dp_board_cfg_cmd_t *c)
     }
     if (c->has_lan_token) {
         snprintf(cfg->lan_token, sizeof(cfg->lan_token), "%s", c->lan_token);
+        dp_net_rx_set_token(cfg->lan_token);
     }
     if (c->has_power_cmd) {
         if (c->power_cmd == 0) {

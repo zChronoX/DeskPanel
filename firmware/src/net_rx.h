@@ -16,4 +16,10 @@ bool dp_net_rx_poll_cfg_cmd(dp_board_cfg_cmd_t *out);
  */
 bool dp_net_send_cmd(const char *json_cmd);
 
+/**
+ * Aggiorna il token LAN richiesto ai messaggi in arrivo. Va chiamata dal thread UI ogni volta
+ * che il token cambia: il thread di rete legge solo questa copia, protetta dal lock.
+ */
+void dp_net_rx_set_token(const char *token);
+
 #endif /* DP_NET_RX_H */

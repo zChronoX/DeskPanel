@@ -30,6 +30,7 @@ features = [
     "Win32_System_IO",
     "Win32_System_Ioctl",
     "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Shell",
@@ -41,4 +42,5 @@ opt-level = "z"
 lto = "thin"
 codegen-units = 1
 strip = true
-panic = "abort"
+# panic = "unwind" (predefinito): un errore in un thread di lavoro viene intercettato e il
+# thread riavviato (src/supervise.rs) invece di chiudere tutto l'agent

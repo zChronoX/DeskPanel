@@ -1,16 +1,18 @@
 use crate::audio::{AudioChannel, AudioController};
-use crate::config::{AgentConfig, DiscoveredBoard, PAWNIO_PORT};
+use crate::supervise::{spawn_supervised, LockExt};
+use crate::config::{config_dir, AgentConfig, DiscoveredBoard, PAWNIO_PORT};
+use crate::discovery_logic::group_boards;
 use crate::media::{MediaMetrics, MediaWatcher};
 use crate::nvml::{GpuMetrics, NvmlReader};
 use crate::weather::{WeatherMetrics, WeatherWatcher};
 
 use serde::Serialize;
-use std::collections::BTreeSet;
 use std::env;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::os::windows::process::CommandExt;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -24,6 +26,10 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Ioctl::IOCTL_DISK_PERFORMANCE;
 use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Performance::{
+    PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterValue,
+    PdhOpenQueryW, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE,
+};
 use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
@@ -84,7 +90,7 @@ impl PingWatcher {
     pub fn new() -> Self {
         let state = Arc::new(Mutex::new((None, false)));
         let st = Arc::clone(&state);
-        thread::spawn(move || {
+        spawn_supervised("ping", move || {
             let targets = [
                 SocketAddr::from((Ipv4Addr::new(1, 1, 1, 1), 53)),
                 SocketAddr::from((Ipv4Addr::new(8, 8, 8, 8), 53)),
@@ -99,7 +105,7 @@ impl PingWatcher {
                     }
                 }
                 {
-                    let mut g = st.lock().unwrap();
+                    let mut g = st.lock_ok();
                     if let Some(ms) = found_ms {
                         g.0 = Some(ms);
                         g.1 = false;
@@ -114,7 +120,7 @@ impl PingWatcher {
     }
 
     pub fn get(&self) -> (Option<i32>, bool) {
-        *self.state.lock().unwrap()
+        *self.state.lock_ok()
     }
 }
 
@@ -182,7 +188,7 @@ impl PawnIOCpuTempReader {
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock_ok();
         if g.enabled == enabled {
             return;
         }
@@ -195,7 +201,7 @@ impl PawnIOCpuTempReader {
     }
 
     pub fn close(&self) {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock_ok();
         g.enabled = false;
         Self::stop_helper(&mut g);
     }
@@ -249,8 +255,16 @@ impl PawnIOCpuTempReader {
             let _ = Command::new(&helper_exe)
                 .args(args.split_whitespace())
                 .current_dir(&work_dir)
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn();
             return;
+        }
+
+        // Senza privilegi: attivita' pianificata con privilegi elevati, creata una volta sola
+        // (una richiesta UAC) e poi avviata con "schtasks /run" senza UAC.
+        match start_helper_via_task(&helper_exe) {
+            TaskStart::Started | TaskStart::Declined => return,
+            TaskStart::Failed => {} // ripiego: avvio diretto come amministratore (UAC)
         }
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -269,7 +283,7 @@ impl PawnIOCpuTempReader {
     }
 
     pub fn read(&self) -> Option<f32> {
-        let mut g = self.inner.lock().unwrap();
+        let mut g = self.inner.lock_ok();
         if !g.enabled {
             return None;
         }
@@ -300,7 +314,198 @@ impl PawnIOCpuTempReader {
     }
 }
 
-// ------------------------------- Lettura I/O Disco Windows (PhysicalDrive0)
+// ------------------------------- Attivita' pianificata per l'helper (niente UAC a ogni avvio)
+
+/// Nome dell'attivita' pianificata che avvia l'helper della temperatura CPU con privilegi elevati
+pub const CPU_TEMP_TASK: &str = "DeskPanel CPU Temp";
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+enum TaskStart {
+    Started,
+    /// L'utente ha rifiutato la richiesta UAC: non insistere fino al prossimo cambio dell'opzione
+    Declined,
+    Failed,
+}
+
+fn schtasks_ok(args: &[&str]) -> bool {
+    Command::new("schtasks.exe")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// XML dell'attivita': nessun trigger (si avvia solo su richiesta), privilegi elevati, nascosta,
+/// senza limite di durata. Il PID dell'agent arriva all'helper tramite pid_file.
+pub fn cpu_temp_task_xml(helper: &Path, pid_file: &Path) -> String {
+    let work_dir = helper.parent().unwrap_or(Path::new("."));
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Desk Panel MP157: temperatura CPU con PawnIO, avviata dall'agent senza richiesta UAC.</Description>
+  </RegistrationInfo>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>true</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>"{cmd}"</Command>
+      <Arguments>--port {port} --parent-pid-file "{pid}"</Arguments>
+      <WorkingDirectory>{dir}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"#,
+        cmd = xml_escape(&helper.to_string_lossy()),
+        port = PAWNIO_PORT,
+        pid = xml_escape(&pid_file.to_string_lossy()),
+        dir = xml_escape(&work_dir.to_string_lossy()),
+    )
+}
+
+/// schtasks /xml vuole il file in UTF-16 con BOM
+fn write_utf16_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut bytes = vec![0xFF, 0xFE];
+    for u in text.encode_utf16() {
+        bytes.extend_from_slice(&u.to_le_bytes());
+    }
+    std::fs::write(path, bytes)
+}
+
+/// Cartella protetta (scrivibile solo dagli amministratori) in cui gira l'helper avviato
+/// dall'attivita' elevata: se l'attivita' puntasse alla cartella dell'agent, scrivibile
+/// dall'utente, qualsiasi programma potrebbe sostituire l'exe e ottenere i privilegi senza UAC.
+fn protected_helper_dir() -> PathBuf {
+    let base = env::var("ProgramW6432")
+        .or_else(|_| env::var("ProgramFiles"))
+        .unwrap_or_else(|_| "C:\\Program Files".into());
+    PathBuf::from(base).join("DeskPanelMP157").join("cpu-temp-helper")
+}
+
+/// Impronta dell'helper sorgente: se cambia (nuova versione installata) la copia protetta va rifatta
+fn helper_fingerprint(helper_exe: &Path) -> Option<String> {
+    let bytes = std::fs::read(helper_exe).ok()?;
+    Some(format!(
+        "{}|{:016x}",
+        helper_exe.to_string_lossy(),
+        crate::media_meta::hash_bytes(&bytes)
+    ))
+}
+
+fn start_helper_via_task(helper_exe: &Path) -> TaskStart {
+    let dir = config_dir();
+    let pid_file = dir.join("agent.pid");
+    let marker = dir.join("cpu_temp_task.id");
+    if std::fs::write(&pid_file, std::process::id().to_string()).is_err() {
+        return TaskStart::Failed;
+    }
+    let Some(fingerprint) = helper_fingerprint(helper_exe) else {
+        return TaskStart::Failed;
+    };
+    let Some(src_dir) = helper_exe.parent() else {
+        return TaskStart::Failed;
+    };
+    let Some(exe_name) = helper_exe.file_name() else {
+        return TaskStart::Failed;
+    };
+    let dst_dir = protected_helper_dir();
+    let dst_exe = dst_dir.join(exe_name);
+
+    // Attivita' gia' creata per questo stesso helper: basta avviarla
+    let registered = std::fs::read_to_string(&marker).unwrap_or_default();
+    if registered.trim() == fingerprint
+        && dst_exe.is_file()
+        && schtasks_ok(&["/query", "/tn", CPU_TEMP_TASK])
+        && schtasks_ok(&["/run", "/tn", CPU_TEMP_TASK])
+    {
+        return TaskStart::Started;
+    }
+
+    // Da creare (o da rifare dopo un aggiornamento): una sola richiesta UAC per copiare l'helper
+    // nella cartella protetta e registrare l'attivita'
+    let xml_path = dir.join("cpu_temp_task.xml");
+    let done_file = dir.join("cpu_temp_task.done");
+    let _ = std::fs::remove_file(&done_file);
+    if write_utf16_file(&xml_path, &cpu_temp_task_xml(&dst_exe, &pid_file)).is_err() {
+        return TaskStart::Failed;
+    }
+    // cmd /s /c "...": con /s cmd toglie solo le virgolette esterne e lascia intatte le altre.
+    // robocopy restituisce codici da 0 a 7 anche quando va bene: per questo "&" e non "&&".
+    let params = format!(
+        "/s /c \"robocopy \"{src}\" \"{dst}\" /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP >nul & schtasks /create /f /tn \"{task}\" /xml \"{xml}\" >nul & echo ok>\"{done}\"\"",
+        done = done_file.to_string_lossy(),
+        src = src_dir.to_string_lossy(),
+        dst = dst_dir.to_string_lossy(),
+        task = CPU_TEMP_TASK,
+        xml = xml_path.to_string_lossy(),
+    );
+    let rc = unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let params_w = to_wide(&params);
+        ShellExecuteW(
+            None,
+            w!("runas"),
+            w!("cmd.exe"),
+            PCWSTR(params_w.as_ptr()),
+            None,
+            SW_HIDE,
+        )
+    };
+    // ShellExecute: valori <= 32 sono errori; 5 = accesso negato (UAC rifiutata)
+    let code = rc.0 as isize;
+    if code <= 32 {
+        let _ = std::fs::remove_file(&xml_path);
+        return if code == 5 { TaskStart::Declined } else { TaskStart::Failed };
+    }
+    // Il comando gira in un processo a parte (dopo la conferma UAC): si aspetta che finisca
+    for _ in 0..120 {
+        thread::sleep(Duration::from_millis(500));
+        if !done_file.is_file() {
+            continue;
+        }
+        let _ = std::fs::remove_file(&done_file);
+        if dst_exe.is_file() && schtasks_ok(&["/query", "/tn", CPU_TEMP_TASK]) {
+            let _ = std::fs::write(&marker, &fingerprint);
+            let _ = std::fs::remove_file(&xml_path);
+            return if schtasks_ok(&["/run", "/tn", CPU_TEMP_TASK]) {
+                TaskStart::Started
+            } else {
+                TaskStart::Failed
+            };
+        }
+        break;
+    }
+    let _ = std::fs::remove_file(&xml_path);
+    TaskStart::Failed
+}
+
+// ------------------------------- Lettura I/O Disco Windows (tutti i dischi fisici)
 #[repr(C)]
 #[derive(Default)]
 struct DiskPerformanceWin32 {
@@ -318,10 +523,12 @@ struct DiskPerformanceWin32 {
     storage_manager_name: [u16; 8],
 }
 
-fn read_disk_io_bytes() -> Option<(u64, u64)> {
+/// Byte letti/scritti dall'avvio da un disco fisico (\\.\PhysicalDriveN)
+fn read_drive_io_bytes(idx: u32) -> Option<(u64, u64)> {
+    let path = to_wide(&format!("\\\\.\\PhysicalDrive{}", idx));
     unsafe {
         let h = CreateFileW(
-            w!("\\\\.\\PhysicalDrive0"),
+            PCWSTR(path.as_ptr()),
             0,
             FILE_SHARE_READ | FILE_SHARE_WRITE,
             None,
@@ -348,6 +555,81 @@ fn read_disk_io_bytes() -> Option<(u64, u64)> {
             Some((perf.bytes_read as u64, perf.bytes_written as u64))
         } else {
             None
+        }
+    }
+}
+
+/// Numeri dei dischi fisici presenti (possono esserci buchi, per esempio un disco USB tolto)
+fn scan_physical_drives() -> Vec<u32> {
+    (0..16).filter(|&i| read_drive_io_bytes(i).is_some()).collect()
+}
+
+/// Somma dei byte letti/scritti da tutti i dischi elencati
+fn read_disk_io_total(ids: &[u32]) -> Option<(u64, u64)> {
+    let mut any = false;
+    let (mut r, mut w) = (0u64, 0u64);
+    for &i in ids {
+        if let Some((dr, dw)) = read_drive_io_bytes(i) {
+            r = r.saturating_add(dr);
+            w = w.saturating_add(dw);
+            any = true;
+        }
+    }
+    any.then_some((r, w))
+}
+
+// ------------------------------- Frequenza CPU reale (contatore PDH, senza privilegi)
+
+/// "% Processor Performance" e' la frequenza attuale in percentuale di quella base, lo stesso
+/// dato che usa Gestione attivita': frequenza reale = base x percentuale / 100.
+struct CpuPerfCounter {
+    query: isize,
+    counter: isize,
+}
+
+impl CpuPerfCounter {
+    fn new() -> Option<Self> {
+        unsafe {
+            let mut query: isize = 0;
+            if PdhOpenQueryW(PCWSTR::null(), 0, &mut query) != 0 {
+                return None;
+            }
+            let mut counter: isize = 0;
+            if PdhAddEnglishCounterW(
+                query,
+                w!("\\Processor Information(_Total)\\% Processor Performance"),
+                0,
+                &mut counter,
+            ) != 0
+            {
+                let _ = PdhCloseQuery(query);
+                return None;
+            }
+            // Contatore a due campioni: il primo serve solo da riferimento
+            let _ = PdhCollectQueryData(query);
+            Some(Self { query, counter })
+        }
+    }
+
+    fn read_pct(&self) -> Option<f64> {
+        unsafe {
+            if PdhCollectQueryData(self.query) != 0 {
+                return None;
+            }
+            let mut v = PDH_FMT_COUNTERVALUE::default();
+            if PdhGetFormattedCounterValue(self.counter, PDH_FMT_DOUBLE, None, &mut v) != 0 {
+                return None;
+            }
+            let pct = v.Anonymous.doubleValue;
+            (pct.is_finite() && pct > 1.0 && pct < 400.0).then_some(pct)
+        }
+    }
+}
+
+impl Drop for CpuPerfCounter {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = PdhCloseQuery(self.query);
         }
     }
 }
@@ -404,8 +686,7 @@ pub fn discover_boards_on_lan(port: u16, timeout_ms: u64) -> Vec<DiscoveredBoard
         let _ = s.set_nonblocking(true);
     }
 
-    let mut found = Vec::new();
-    let mut seen_ips = BTreeSet::new();
+    let mut raw: Vec<(String, u16, String)> = Vec::new();
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.max(150));
 
     while Instant::now() < deadline {
@@ -422,15 +703,13 @@ pub fn discover_boards_on_lan(port: u16, timeout_ms: u64) -> Vec<DiscoveredBoard
                     continue;
                 }
                 let ip = src.ip().to_string();
-                if seen_ips.insert(ip.clone()) {
-                    let host = val
-                        .get("host")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("stm32mp157")
-                        .to_string();
-                    let p = val.get("port").and_then(|v| v.as_u64()).unwrap_or(port as u64) as u16;
-                    found.push(DiscoveredBoard { ip, port: p, host });
-                }
+                let host = val
+                    .get("host")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("stm32mp157")
+                    .to_string();
+                let p = val.get("port").and_then(|v| v.as_u64()).unwrap_or(port as u64) as u16;
+                raw.push((ip, p, host));
             }
         }
         if !got_any {
@@ -438,15 +717,9 @@ pub fn discover_boards_on_lan(port: u16, timeout_ms: u64) -> Vec<DiscoveredBoard
         }
     }
 
-    // Priorita': 1) Vera board STM32MP157 su Wi-Fi/LAN, 2) Simulatore sullo stesso PC, 3) Loopback 127.0.0.1
+    // Una voce per board (Wi-Fi e USB insieme). Priorita': board vera prima del simulatore sullo stesso PC
     let my_host = System::host_name().unwrap_or_default();
-    found.sort_by_key(|b| {
-        (
-            b.ip == "127.0.0.1",
-            !my_host.is_empty() && b.host.eq_ignore_ascii_case(&my_host),
-        )
-    });
-    found
+    group_boards(&raw, &my_host)
 }
 
 // ------------------------------- Esecuzione Shortcuts su Windows
@@ -584,6 +857,9 @@ pub struct Sampler {
     nvml: Option<NvmlReader>,
     t_prev: Instant,
     disk_io_prev: Option<(u64, u64)>,
+    disk_ids: Vec<u32>,
+    disk_scan_at: Instant,
+    cpu_perf: Option<CpuPerfCounter>,
 }
 
 impl Sampler {
@@ -593,6 +869,7 @@ impl Sampler {
         let networks = Networks::new_with_refreshed_list();
         let disks = Disks::new_with_refreshed_list();
         let host = System::host_name().unwrap_or_else(|| "DESKTOP".into());
+        let disk_ids = scan_physical_drives();
         Self {
             host,
             sys,
@@ -600,7 +877,10 @@ impl Sampler {
             disks,
             nvml: NvmlReader::try_new(),
             t_prev: Instant::now(),
-            disk_io_prev: read_disk_io_bytes(),
+            disk_io_prev: read_disk_io_total(&disk_ids),
+            disk_ids,
+            disk_scan_at: Instant::now(),
+            cpu_perf: CpuPerfCounter::new(),
         }
     }
 
@@ -629,7 +909,12 @@ impl Sampler {
             let sum: f32 = cpus.iter().map(|c| c.cpu_usage()).sum();
             ((sum / cpus.len() as f32) * 10.0).round() / 10.0
         };
-        let freq_mhz = cpus.first().map(|c| c.frequency()).filter(|&f| f > 0);
+        // sysinfo riporta la frequenza base: quella reale si ricava dal contatore PDH
+        let base_mhz = cpus.first().map(|c| c.frequency()).filter(|&f| f > 0);
+        let freq_mhz = match (base_mhz, self.cpu_perf.as_ref().and_then(|p| p.read_pct())) {
+            (Some(base), Some(pct)) => Some(((base as f64) * pct / 100.0).round() as u64),
+            (base, _) => base,
+        };
         let cores: Vec<u8> = cpus
             .iter()
             .take(32)
@@ -656,7 +941,16 @@ impl Sampler {
         let up_kbps = (((tx_bytes as f64 * 8.0 / 1000.0) / dt) * 10.0).round() as f32 / 10.0;
         let (ping_ms, ping_loss) = ping_watcher.get();
 
-        let cur_io = read_disk_io_bytes();
+        // Elenco dei dischi riletto ogni minuto (dischi USB collegati o tolti)
+        if self.disk_scan_at.elapsed() >= Duration::from_secs(60) {
+            let ids = scan_physical_drives();
+            if ids != self.disk_ids {
+                self.disk_ids = ids;
+                self.disk_io_prev = None; // il primo campione dopo il cambio non e' confrontabile
+            }
+            self.disk_scan_at = Instant::now();
+        }
+        let cur_io = read_disk_io_total(&self.disk_ids);
         let (read_mbps, write_mbps) = match (cur_io, self.disk_io_prev) {
             (Some((cr, cw)), Some((pr, pw))) => {
                 let r = ((cr.saturating_sub(pr) as f64 / 1048576.0 / dt) * 100.0).round() as f32 / 100.0;

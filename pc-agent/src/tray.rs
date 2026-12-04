@@ -1,4 +1,5 @@
 use crate::config::{is_autostart_enabled, save_config, set_autostart_enabled};
+use crate::supervise::LockExt;
 use crate::daemon::{ipc_request, DaemonShared};
 
 use serde_json::json;
@@ -201,7 +202,7 @@ fn to_wide(s: &str) -> Vec<u16> {
 }
 
 fn trigger_pc_sleep_sync(sh: &Arc<DaemonShared>, asleep: bool) {
-    let sync_mode = sh.cfg.lock().unwrap().pc_power_sync;
+    let sync_mode = sh.cfg.lock_ok().pc_power_sync;
     if sync_mode <= 0 {
         return;
     }
@@ -216,7 +217,7 @@ unsafe fn show_context_menu(hwnd: HWND, sh: &Arc<DaemonShared>) {
     let Ok(hmenu) = CreatePopupMenu() else { return };
 
     let conn = sh.connected.load(Ordering::Relaxed);
-    let tgt = sh.active_target.lock().unwrap().clone();
+    let tgt = sh.active_target.lock_ok().clone();
     let status_txt = if conn {
         format!("Stato: Connesso ({})", tgt)
     } else {
@@ -254,7 +255,7 @@ unsafe fn show_context_menu(hwnd: HWND, sh: &Arc<DaemonShared>) {
 
     // Controlli rapidi display Board dalla Tray
     let (cpu_t, dark_board) = {
-        let g = sh.cfg.lock().unwrap();
+        let g = sh.cfg.lock_ok();
         (g.cpu_temp, g.board.theme == 1)
     };
     let _ = AppendMenuW(hmenu, MF_STRING, IDM_BOARD_WAKE, w!("Sveglia Display Board"));
@@ -391,7 +392,7 @@ unsafe extern "system" fn tray_wnd_proc(
                     IDM_BOARD_AMBIENT => sh.request_power_mode("ambient"),
                     IDM_BOARD_BLACKOUT => sh.request_power_mode("blackout"),
                     IDM_TOGGLE_DARK_BOARD => {
-                        let mut cfg = sh.cfg.lock().unwrap().clone();
+                        let mut cfg = sh.cfg.lock_ok().clone();
                         cfg.board.theme = if cfg.board.theme == 1 { 0 } else { 1 };
                         save_config(&cfg);
                         let _ = ipc_request(&json!({
@@ -401,7 +402,7 @@ unsafe extern "system" fn tray_wnd_proc(
                         }));
                     }
                     IDM_TOGGLE_PAWNIO => {
-                        let mut cfg = sh.cfg.lock().unwrap().clone();
+                        let mut cfg = sh.cfg.lock_ok().clone();
                         cfg.cpu_temp = !cfg.cpu_temp;
                         save_config(&cfg);
                         let _ = ipc_request(&json!({
@@ -433,7 +434,7 @@ unsafe extern "system" fn tray_wnd_proc(
                 if CUR_CONN != Some(conn) {
                     CUR_CONN = Some(conn);
                     let new_icon = build_tray_hicon(conn);
-                    let tgt = sh.active_target.lock().unwrap().clone();
+                    let tgt = sh.active_target.lock_ok().clone();
                     let mut nid = NOTIFYICONDATAW {
                         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                         hWnd: hwnd,

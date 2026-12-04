@@ -1,4 +1,5 @@
 use crate::audio::AudioController;
+use crate::supervise::{spawn_supervised, LockExt};
 use crate::collectors::{
     discover_boards_on_lan, execute_shortcut, PawnIOCpuTempReader, PingWatcher, Sampler,
 };
@@ -52,11 +53,11 @@ impl DaemonShared {
     }
 
     pub fn request_power_mode(&self, mode: &str) {
-        *self.pending_power_mode.lock().unwrap() = Some(mode.to_string());
+        *self.pending_power_mode.lock_ok() = Some(mode.to_string());
     }
 
     pub fn open_settings_window(&self) {
-        let mut guard = self.ui_child.lock().unwrap();
+        let mut guard = self.ui_child.lock_ok();
         if let Some(ref mut child) = *guard {
             if let Ok(None) = child.try_wait() {
                 // La finestra Impostazioni e' gia' aperta
@@ -95,14 +96,31 @@ pub fn is_daemon_running() -> bool {
         .unwrap_or(false)
 }
 
-/// Se e' in esecuzione una versione precedente del demone in background, la chiude pulitamente
-/// cosi' il nuovo eseguibile sostituisce subito sia il servizio Tray sia la UI.
+fn own_exe_path() -> String {
+    env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Decide se l'agent in esecuzione (risposta al ping IPC) va sostituito da questo eseguibile:
+/// versione diversa, percorso diverso (per esempio la build di sviluppo al posto di quella
+/// installata) o generazione UI vecchia. Un agent vecchio che non riporta versione e percorso
+/// viene sempre sostituito.
+pub fn running_daemon_is_other(resp: &serde_json::Value, my_version: &str, my_exe: &str) -> bool {
+    let gen = resp.get("ui_gen").and_then(|v| v.as_i64()).unwrap_or(0);
+    let ver = resp.get("version").and_then(|v| v.as_str()).unwrap_or("");
+    let exe = resp.get("exe").and_then(|v| v.as_str()).unwrap_or("");
+    gen < DAEMON_UI_GEN || ver != my_version || !exe.eq_ignore_ascii_case(my_exe)
+}
+
+/// Se e' in esecuzione un altro agent (versione o percorso diversi), lo chiude e aspetta che
+/// liberi la porta IPC, cosi' il nuovo eseguibile sostituisce subito sia il tray sia la UI.
+/// Restituisce true se e' gia' in esecuzione proprio questo agent.
 pub fn stop_legacy_daemon_if_needed() -> bool {
     if let Some(resp) = ipc_request(&json!({"op": "ping"})) {
-        let gen = resp.get("ui_gen").and_then(|v| v.as_i64()).unwrap_or(0);
-        if gen < DAEMON_UI_GEN {
+        if running_daemon_is_other(&resp, env!("CARGO_PKG_VERSION"), &own_exe_path()) {
             let _ = ipc_request(&json!({"op": "quit"}));
-            for _ in 0..20 {
+            for _ in 0..40 {
                 thread::sleep(Duration::from_millis(80));
                 if !is_daemon_running() {
                     break;
@@ -160,13 +178,23 @@ fn format_board_cfg_cmd(
 }
 
 pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>> {
-    let ipc_listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, IPC_PORT))).ok()?;
+    // L'agent appena chiuso puo' metterci un attimo a liberare la porta: si riprova per 3 s
+    let ipc_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, IPC_PORT));
+    let mut ipc_listener = None;
+    for _ in 0..30 {
+        if let Ok(l) = TcpListener::bind(ipc_addr) {
+            ipc_listener = Some(l);
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let ipc_listener = ipc_listener?;
 
     let initial_cfg = load_config();
     let shared = DaemonShared::new(initial_cfg.clone());
 
     let media = Arc::new(MediaWatcher::new());
-    let weather = Arc::new(WeatherWatcher::new(&initial_cfg.city));
+    let weather = Arc::new(WeatherWatcher::new(initial_cfg.weather_location()));
     let audio = Arc::new(AudioController::new());
     let ping = Arc::new(PingWatcher::new());
     let cpu_temp = Arc::new(PawnIOCpuTempReader::new());
@@ -180,7 +208,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
         let med = Arc::clone(&media);
         let ctemp = Arc::clone(&cpu_temp);
 
-        thread::spawn(move || {
+        spawn_supervised("ipc", move || {
             for incoming in ipc_listener.incoming() {
                 let Ok(stream) = incoming else { continue };
                 let sh2 = Arc::clone(&sh);
@@ -201,7 +229,12 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                     };
                     let op = req.get("op").and_then(|v| v.as_str()).unwrap_or("");
                     let reply = match op {
-                        "ping" => json!({"ok": true, "ui_gen": DAEMON_UI_GEN}),
+                        "ping" => json!({
+                            "ok": true,
+                            "ui_gen": DAEMON_UI_GEN,
+                            "version": env!("CARGO_PKG_VERSION"),
+                            "exe": own_exe_path(),
+                        }),
                         "open_settings" => {
                             sh2.open_settings_window();
                             json!({"ok": true})
@@ -209,11 +242,11 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                         "get_snapshot" => {
                             let snap = DaemonSnapshot {
                                 connected: sh2.connected.load(Ordering::Relaxed),
-                                active_target: sh2.active_target.lock().unwrap().clone(),
+                                active_target: sh2.active_target.lock_ok().clone(),
                                 autostart: is_autostart_enabled(),
-                                cfg: sh2.cfg.lock().unwrap().clone(),
-                                discovered: sh2.discovered.lock().unwrap().clone(),
-                                preview: sh2.preview.lock().unwrap().clone(),
+                                cfg: sh2.cfg.lock_ok().clone(),
+                                discovered: sh2.discovered.lock_ok().clone(),
+                                preview: sh2.preview.lock_ok().clone(),
                             };
                             json!({"ok": true, "snapshot": snap})
                         }
@@ -224,21 +257,31 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                             if let Some(new_cfg_val) = req.get("cfg") {
                                 if let Ok(mut new_cfg) = serde_json::from_value::<AgentConfig>(new_cfg_val.clone()) {
                                     new_cfg.normalize();
-                                    let (target_changed, token_changed, prev_tok, city, cpu_t) = {
-                                        let mut cur = sh2.cfg.lock().unwrap();
+                                    let (target_changed, token_changed, prev_tok, wx_loc, cpu_t) = {
+                                        let mut cur = sh2.cfg.lock_ok();
                                         let t_ch = cur.board_target != new_cfg.board_target
                                             || cur.auto_discover != new_cfg.auto_discover;
                                         let tok_ch = cur.lan_token != new_cfg.lan_token;
                                         let p_tok = cur.lan_token.clone();
                                         new_cfg.board = cur.board.clone();
+                                        // Una finestra aperta prima della migrazione non deve cancellare
+                                        // le coordinate appena trovate per la stessa citta'
+                                        if new_cfg.city_lat.is_none()
+                                            && new_cfg.city.eq_ignore_ascii_case(&cur.city)
+                                        {
+                                            new_cfg.city_admin1 = cur.city_admin1.clone();
+                                            new_cfg.city_country = cur.city_country.clone();
+                                            new_cfg.city_lat = cur.city_lat;
+                                            new_cfg.city_lon = cur.city_lon;
+                                        }
                                         *cur = new_cfg.clone();
                                         save_config(&cur);
-                                        (t_ch, tok_ch, p_tok, cur.city.clone(), cur.cpu_temp)
+                                        (t_ch, tok_ch, p_tok, cur.weather_location(), cur.cpu_temp)
                                     };
-                                    wx2.set_city(&city);
+                                    wx2.set_location(wx_loc);
                                     ct2.set_enabled(cpu_t);
                                     if token_changed {
-                                        *sh2.pending_prev_token.lock().unwrap() = Some(prev_tok);
+                                        *sh2.pending_prev_token.lock_ok() = Some(prev_tok);
                                         sh2.pending_board_push.store(true, Ordering::Relaxed);
                                     }
                                     if target_changed {
@@ -257,7 +300,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                         "push_board_cfg" => {
                             if let Some(b_val) = req.get("board") {
                                 if let Ok(b_cfg) = serde_json::from_value::<BoardSettings>(b_val.clone()) {
-                                    let mut cur = sh2.cfg.lock().unwrap();
+                                    let mut cur = sh2.cfg.lock_ok();
                                     cur.board = b_cfg;
                                     cur.interval = interval_from_idx(cur.board.interval_idx);
                                     if let Some(ct) = req.get("cpu_temp").and_then(|v| v.as_bool()) {
@@ -272,7 +315,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                         }
                         "discover_now" => {
                             let found = discover_boards_on_lan(DEFAULT_BOARD_PORT, 350);
-                            *sh2.discovered.lock().unwrap() = found.clone();
+                            *sh2.discovered.lock_ok() = found.clone();
                             json!({"ok": true, "boards": found})
                         }
                         "search_city" => {
@@ -284,9 +327,9 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                             let sc_id = req.get("id").and_then(|v| v.as_str()).unwrap_or("");
                             let cfg_snap = if let Some(c_val) = req.get("cfg") {
                                 serde_json::from_value::<AgentConfig>(c_val.clone())
-                                    .unwrap_or_else(|_| sh2.cfg.lock().unwrap().clone())
+                                    .unwrap_or_else(|_| sh2.cfg.lock_ok().clone())
                             } else {
-                                sh2.cfg.lock().unwrap().clone()
+                                sh2.cfg.lock_ok().clone()
                             };
                             execute_shortcut(sc_id, &cfg_snap, &aud2, &med2);
                             json!({"ok": true})
@@ -310,7 +353,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
     // 2. Thread principale di campionamento + connessione TCP + Auto-Discovery UDP
     {
         let sh = Arc::clone(&shared);
-        thread::spawn(move || {
+        spawn_supervised("invio", move || {
             let mut sampler = Sampler::new();
             let mut sock: Option<TcpStream> = None;
             let mut rx_buf: Vec<u8> = Vec::with_capacity(2048);
@@ -327,12 +370,22 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                     next_conn_try = Instant::now();
                 }
 
-                let cfg_snap = sh.cfg.lock().unwrap().clone();
+                // Citta' senza coordinate (configurazione vecchia o scelta dalla board): il meteo
+                // l'ha cercata per nome, ora si salvano regione, paese e coordinate
+                if let Some(found) = weather.take_resolved() {
+                    let mut g = sh.cfg.lock_ok();
+                    if g.city_lat.is_none() {
+                        g.set_city_from(&found);
+                        save_config(&g);
+                    }
+                }
+
+                let cfg_snap = sh.cfg.lock_ok().clone();
                 let pkt = sampler.sample(&cfg_snap, &media, &weather, &audio, &cpu_temp, &ping);
 
                 // Aggiorna anteprima live per la finestra Settings
                 {
-                    let mut pv = sh.preview.lock().unwrap();
+                    let mut pv = sh.preview.lock_ok();
                     pv.cpu_load = pkt.cpu.load;
                     pv.cpu_temp = pkt.cpu.temp;
                     pv.ram_used_gb = pkt.ram.used_gb;
@@ -349,41 +402,52 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
 
                 // Gestione connessione TCP + Auto-Discovery Wi-Fi/LAN
                 if sock.is_none() && Instant::now() >= next_conn_try {
-                    // Se la ricerca non trova nulla si prova l'ultimo indirizzo che ha funzionato
-                    let mut candidate = cfg_snap.board_target.clone();
-                    let mut from_discovery = false;
+                    // Strade da provare: quelle della board trovata (Wi-Fi, poi USB) e, come ripiego,
+                    // l'ultimo indirizzo che ha funzionato
+                    let mut candidates: Vec<(String, bool)> = Vec::new();
 
                     if cfg_snap.auto_discover && last_discover.elapsed() >= Duration::from_secs(3) {
                         last_discover = Instant::now();
                         let found = discover_boards_on_lan(DEFAULT_BOARD_PORT, 400);
                         if let Some(best) = found.first() {
-                            candidate = format!("{}:{}", best.ip, best.port);
-                            from_discovery = true;
+                            candidates.extend(best.all_addrs().into_iter().map(|a| (a, true)));
                         }
-                        *sh.discovered.lock().unwrap() = found;
+                        *sh.discovered.lock_ok() = found;
+                    }
+                    if !candidates.iter().any(|(a, _)| *a == cfg_snap.board_target) {
+                        candidates.push((cfg_snap.board_target.clone(), false));
                     }
 
-                    if let Some(sa) = parse_target_sockaddr(&candidate) {
+                    let mut connected_to: Option<(TcpStream, String, bool)> = None;
+                    let mut any_addr = false;
+                    for (cand, from_disc) in &candidates {
+                        let Some(sa) = parse_target_sockaddr(cand) else { continue };
+                        any_addr = true;
                         if let Ok(s) = TcpStream::connect_timeout(&sa, Duration::from_millis(1200)) {
-                            let _ = s.set_nodelay(true);
-                            let _ = s.set_write_timeout(Some(Duration::from_millis(1500)));
-                            let _ = s.set_nonblocking(true);
-                            media.request_art_resend();
-                            // Ricorda la board trovata dalla ricerca: e' il ripiego se la prossima ricerca fallisce
-                            if from_discovery && cfg_snap.board_target != candidate {
-                                let mut g = sh.cfg.lock().unwrap();
-                                g.board_target = candidate.clone();
-                                save_config(&g);
-                            }
-                            *sh.active_target.lock().unwrap() = candidate;
-                            sh.connected.store(true, Ordering::Relaxed);
-                            rx_buf.clear();
-                            sock = Some(s);
-                        } else {
-                            next_conn_try = Instant::now() + Duration::from_secs(2);
+                            connected_to = Some((s, cand.clone(), *from_disc));
+                            break;
                         }
-                    } else {
+                    }
+
+                    if !any_addr {
                         next_conn_try = Instant::now() + Duration::from_secs(3);
+                    } else if let Some((s, candidate, from_discovery)) = connected_to {
+                        let _ = s.set_nodelay(true);
+                        let _ = s.set_write_timeout(Some(Duration::from_millis(1500)));
+                        let _ = s.set_nonblocking(true);
+                        media.request_art_resend();
+                        // Ricorda la board trovata dalla ricerca: e' il ripiego se la prossima ricerca fallisce
+                        if from_discovery && cfg_snap.board_target != candidate {
+                            let mut g = sh.cfg.lock_ok();
+                            g.board_target = candidate.clone();
+                            save_config(&g);
+                        }
+                        *sh.active_target.lock_ok() = candidate;
+                        sh.connected.store(true, Ordering::Relaxed);
+                        rx_buf.clear();
+                        sock = Some(s);
+                    } else {
+                        next_conn_try = Instant::now() + Duration::from_secs(2);
                     }
                 }
 
@@ -392,8 +456,8 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
 
                     // Se ci sono modifiche alle impostazioni board fatte da PC, inviale subito!
                     if sh.pending_board_push.swap(false, Ordering::Relaxed) {
-                        let cur = sh.cfg.lock().unwrap().clone();
-                        let prev_tok = sh.pending_prev_token.lock().unwrap().take();
+                        let cur = sh.cfg.lock_ok().clone();
+                        let prev_tok = sh.pending_prev_token.lock_ok().take();
                         let mut cmd_line = format_board_cfg_cmd(
                             &cur.board,
                             cur.cpu_temp,
@@ -404,7 +468,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                         let _ = s.set_nonblocking(false);
                         if s.write_all(cmd_line.as_bytes()).is_err() {
                             io_ok = false;
-                            *sh.pending_prev_token.lock().unwrap() = prev_tok;
+                            *sh.pending_prev_token.lock_ok() = prev_tok;
                             sh.pending_board_push.store(true, Ordering::Relaxed);
                         }
                         let _ = s.set_nonblocking(true);
@@ -412,9 +476,9 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
 
                     // Eventuali comandi rapidi StandBy / Buio / Sveglia (da Tray o da Win+L / Monitor PC)
                     if io_ok {
-                        let pmode = sh.pending_power_mode.lock().unwrap().take();
+                        let pmode = sh.pending_power_mode.lock_ok().take();
                         if let Some(mode) = pmode {
-                            let tok = sh.cfg.lock().unwrap().lan_token.clone();
+                            let tok = sh.cfg.lock_ok().lan_token.clone();
                             let mut cmd_line = json!({
                                 "cmd": "power_ctl",
                                 "token": tok,
@@ -425,7 +489,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                             let _ = s.set_nonblocking(false);
                             if s.write_all(cmd_line.as_bytes()).is_err() {
                                 io_ok = false;
-                                *sh.pending_power_mode.lock().unwrap() = Some(mode);
+                                *sh.pending_power_mode.lock_ok() = Some(mode);
                             }
                             let _ = s.set_nonblocking(true);
                         }
@@ -495,12 +559,12 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                     }
                 }
 
-                let interval_dur = Duration::from_secs_f64(sh.cfg.lock().unwrap().interval.clamp(0.2, 5.0));
+                let interval_dur = Duration::from_secs_f64(sh.cfg.lock_ok().interval.clamp(0.2, 5.0));
                 while tick_start.elapsed() < interval_dur {
                     if sh.stop_flag.load(Ordering::Relaxed)
                         || sh.force_reconnect.load(Ordering::Relaxed)
                         || sh.pending_board_push.load(Ordering::Relaxed)
-                        || sh.pending_power_mode.lock().unwrap().is_some()
+                        || sh.pending_power_mode.lock_ok().is_some()
                     {
                         break;
                     }
@@ -528,7 +592,7 @@ fn handle_board_cmd(
     weather: &WeatherWatcher,
     cpu_temp: &PawnIOCpuTempReader,
 ) {
-    let expected_tok = sh.cfg.lock().unwrap().lan_token.clone();
+    let expected_tok = sh.cfg.lock_ok().lan_token.clone();
     if !expected_tok.is_empty() {
         let rx_tok = cmd.get("token").and_then(|v| v.as_str()).unwrap_or("");
         if rx_tok != expected_tok {
@@ -552,7 +616,7 @@ fn handle_board_cmd(
         }
         "shortcut" => {
             if let Some(id) = cmd.get("id").and_then(|v| v.as_str()) {
-                let snap = sh.cfg.lock().unwrap().clone();
+                let snap = sh.cfg.lock_ok().clone();
                 execute_shortcut(id, &snap, audio, media);
             }
         }
@@ -564,19 +628,20 @@ fn handle_board_cmd(
             if let Some(c) = cmd.get("city").and_then(|v| v.as_str()) {
                 let c = c.trim();
                 if !c.is_empty() {
-                    {
-                        let mut g = sh.cfg.lock().unwrap();
-                        g.city = c.to_string();
+                    let loc = {
+                        let mut g = sh.cfg.lock_ok();
+                        g.set_city_name_only(c);
                         save_config(&g);
-                    }
-                    weather.set_city(c);
+                        g.weather_location()
+                    };
+                    weather.set_location(loc);
                 }
             }
         }
         "set_agent" => {
             let mut new_ct = None;
             {
-                let mut g = sh.cfg.lock().unwrap();
+                let mut g = sh.cfg.lock_ok();
                 if let Some(intv) = cmd.get("interval").and_then(|v| v.as_f64()) {
                     g.interval = intv.clamp(0.2, 5.0);
                 }
@@ -595,7 +660,7 @@ fn handle_board_cmd(
             if !sh.pending_board_push.load(Ordering::Relaxed) {
                 let mut new_ct = None;
                 {
-                    let mut g = sh.cfg.lock().unwrap();
+                    let mut g = sh.cfg.lock_ok();
                     if let Some(v) = cmd.get("theme").and_then(|v| v.as_i64()) { g.board.theme = v as i32; }
                     if let Some(v) = cmd.get("accent").and_then(|v| v.as_i64()) { g.board.accent = v as i32; }
                     if let Some(v) = cmd.get("lang").and_then(|v| v.as_i64()) { g.board.lang = v as i32; }

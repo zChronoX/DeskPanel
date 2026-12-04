@@ -1,7 +1,7 @@
 # Desk Panel MP157 — documento di progetto
 
 > Fonte di verità del progetto: cosa esiste, cosa è stato verificato, come si lavora e cosa resta da fare.
-> **Ultimo aggiornamento: 3 dicembre 2026.**
+> **Ultimo aggiornamento: 3 dicembre 2026 (sera, Lotto A).**
 >
 > **Per riprendere il lavoro in una nuova chat:** leggi le sezioni **0**, **1** e **8** (piano di lavoro), poi il resto quando serve.
 > Ogni affermazione è marcata come **[verificato]** (provato davvero, sulla board o con un test) oppure **[da verificare]**.
@@ -30,8 +30,11 @@
 - Agent Windows in Rust: trova la board da solo sulla rete (anche con più schede di rete sul PC), manda i dati, riceve i comandi (media, volume per app, shortcuts).
 - A regime resta collegato **solo l'alimentatore su CN6**.
 
-**Lotto 0 (3 dicembre):** misura della CPU fatta [verificato sulla board]: `desk_panel` usa il **27% di un core** in media sulla Home con l'agent collegato (prima della correzione di `lv_delay` era il 100%), RAM del processo 6 MB, sistema 114 MB usati su 385, SoC 40 °C. Dentro il budget (sezione 10) ma vicino al limite del 30%: vedi sezione 9.
-**Commit di base:** da fare **dall'utente** (sezione 8, Lotto 0, punto 1). Fino ad allora le correzioni del 2 dicembre sono nei file ma non in git (ultimo commit: `8104cd3`, 30 novembre).
+**Lotto 0 (3 dicembre): chiuso.** Commit di base `1c31eea` fatto dall'utente. CPU della board [verificato sulla board]: `desk_panel` usa il **27% di un core** in media sulla Home con l'agent collegato (prima della correzione di `lv_delay` era il 100%), RAM del processo 6 MB, sistema 114 MB usati su 385, SoC 40 °C. Dentro il budget (sezione 10) ma vicino al limite del 30%: vedi sezione 9.
+
+**Metodo deciso il 3 dicembre:** Claude scrive i lotti A, B, C, D di fila verificando tutto quello che si può verificare senza board e senza Windows; l'utente fa **tutte le prove alla fine**, con una checklist. Le parti "non alla cieca" (B7, B8, verifica RTSS di C1) si scrivono comunque e si provano alla fine. Ogni lotto viene salvato come istantanea git (albero, non commit) e l'utente fa un commit per lotto con lo script della sezione 8.
+
+**Lotto A (3 dicembre): codice completato, da provare.** Dettagli e verifiche nella sezione 8.
 
 **Approvato e da implementare:** redesign dell'app PC, rifiniture della board, nuove feature (Gaming con FPS, muto microfono, seek, modalità notte, processi, pagina Board), correzioni tecniche, rimozione del logo ST, release su GitHub. Poi Buildroot. Dettagli nella sezione 8.
 
@@ -193,7 +196,9 @@ ssh root@192.168.1.135 "journalctl -u desk-panel -b --no-pager | tail -40"
 cargo build --release --manifest-path pc-agent\Cargo.toml
 .\pc-agent\target\release\desk_panel_agent.exe
 ```
-Da ora l'exe nuovo sostituisce da solo un agent di versione o percorso diverso. Per la versione installata con l'installer vecchio (che non lo sa fare): `taskkill /IM desk_panel_agent.exe /F` una volta.
+Dal Lotto A l'exe nuovo sostituisce da solo un agent di versione o percorso diverso (il ping IPC riporta `version` ed `exe`). **Nota:** il documento lo dava per fatto il 2 dicembre, ma nel codice c'era solo il vecchio controllo `ui_gen`: è stato scritto davvero nel Lotto A. Per la versione installata con l'installer vecchio funziona lo stesso (non riporta la versione, quindi viene sempre sostituita); se non si chiude: `taskkill /IM desk_panel_agent.exe /F` una volta.
+
+Log dell'agent (dal Lotto A): `%APPDATA%\DeskPanelMP157\agent.log` (errori dei thread, riavvii).
 
 ---
 
@@ -221,7 +226,7 @@ Canvas di riferimento: artifact **"Desk Panel MP157 — layout"** (claude.ai). C
 - **Google Sans Flex**, pesi **Light 300 / Regular 400 / Medium 500**, su **board e app PC**. Licenza SIL Open Font License 1.1 (uso libero, anche commerciale).
 - **SF Pro di Apple non si può usare**: la licenza ne vieta l'uso fuori dalle piattaforme Apple.
 - È un font **variabile**: LVGL (TinyTTF) ed egui vogliono file statici, quindi si generano le istanze 300/400/500 con `fontTools.varLib.instancer`. Mettere i TTF sorgente e `OFL.txt` nel repo (`assets/fonts/GoogleSansFlex/`).
-- **[da verificare]** che Google Sans Flex abbia le cifre tabulari (`tnum`). Se non le ha, serve un'alternativa per i numeri che cambiano (larghezza fissa delle cifre o area numerica a larghezza fissa), altrimenti i numeri "ballano".
+- **[verificato, 3 dicembre]** Google Sans Flex ha le cifre tabulari: feature `tnum` con glifi `zero.tf`…`nine.tf` tutti larghi 1290 unità, stessi nomi di Inter. `gen_assets.py` li usa già (rimappa '0'..'9' sui `.tf` e controlla che le larghezze siano uguali). Assi del font variabile: `opsz` 1–144, `wdth` 25–151, `wght` 1–1000, `ROND` 0–100, `slnt` −10–0.
 - Oggi: board = Inter Light/Regular/Medium con `tnum`; app PC = Inter Regular/Medium/SemiBold (troppo pesante: era uno dei motivi del look "vibe coded").
 
 ### 5.3 Token colore (board, tema Ghiaccio)
@@ -278,7 +283,7 @@ Altre verifiche: firmware compilato senza warning (x86 e ARM); parser JSON prova
 | LibreHardwareMonitor 0.9.5 | Aggiornata a **0.9.6** (correzione per PawnIO 2.1) |
 | **La discovery non trovava la board** (il PC ha due schede di rete, il broadcast usciva solo da quella con la rotta per internet) | Broadcast da **ogni** scheda di rete, con l'indirizzo di broadcast calcolato dalla maschera (`sysinfo::ip_networks`) |
 | Se la ricerca fallisce, nessun ripiego | L'agent salva come destinazione l'ultima board trovata |
-| Un exe nuovo non sostituiva l'agent già in esecuzione | Il `ping` IPC riporta versione e percorso; versione o percorso diversi → il vecchio viene chiuso. Il nuovo riprova per 3 s ad aprire la porta IPC |
+| Un exe nuovo non sostituiva l'agent già in esecuzione | **Non era nel codice** (trovato il 3 dicembre): scritto nel Lotto A. Il `ping` IPC riporta versione e percorso; versione o percorso diversi → il vecchio viene chiuso. Il nuovo riprova per 3 s ad aprire la porta IPC |
 | Versione | `1.1.0` (Cargo.toml e Cargo.lock), come l'installer |
 
 Verifiche: l'agent compila sul PC dell'utente [verificato]; la nuova discovery provata in un test contro il vero codice di rete della board [verificato]; collegamento reale PC ↔ board in Wi-Fi [verificato sulla board].
@@ -330,6 +335,26 @@ Ordine: **Lotto 0 → A → B → C → D → E**, poi **F (Buildroot)**. Ogni l
 | A9 | **Firmware: token** passato al thread di rete con un setter protetto dal lock; **escape JSON** delle stringhe nei comandi board → PC | `net_rx.c`, `ui_shell.c` | |
 | A10 | `gen_assets.py`: leggere i font dal repo (`assets/fonts/...`), mai da cartelle temporanee | `firmware/tools/` | Serve anche per il cambio font |
 | A11 | (bassa priorità) Thread di lavoro dell'agent più robusti: oggi `panic = "abort"` chiude tutto l'agent per un errore in un thread qualsiasi | `Cargo.toml`, thread | Valutare `catch_unwind` per media/audio/meteo |
+
+**Stato Lotto A (3 dicembre): codice completato.** Cosa è stato fatto:
+- A1/A2: nuovo modulo `media_meta.rs` (senza dipendenze Windows). Al cambio brano la copertina mostrata non viene cancellata: per 6 s si rilegge a ogni ciclo, poi ogni 3 s; i byte vengono confrontati con un hash e rielaborati solo se cambiano (nuovo `art_id`). Stesso album = nessun cambio. Se nei 6 s non arriva nessuna immagine, la copertina vecchia viene tolta. Artista senza `" - Topic"`, titolo senza il prefisso `"Artista - "`.
+- A3: nuovo modulo `discovery_logic.rs`: le risposte della ricerca sono raggruppate per nome host; ogni board ha una strada principale (`ip`, `link` = lan / usb / local) e le strade di riserva (`alt`). L'agent prova la principale, poi le riserve, poi l'ultima destinazione salvata.
+- A4: con la ricerca automatica il campo Destinazione mostra la board collegata (o l'ultima trovata) e si aggiorna da solo.
+- A5: attività pianificata **"DeskPanel CPU Temp"** senza trigger, con privilegi elevati e nascosta. Alla prima attivazione **una sola UAC** copia l'helper in `C:\Program Files\DeskPanelMP157\cpu-temp-helper` (cartella scrivibile solo dagli amministratori: se l'attività puntasse alla cartella dell'agent, scrivibile dall'utente, qualsiasi programma potrebbe sostituire l'exe e ottenere i privilegi senza UAC) e registra l'attività; poi `schtasks /run`, senza UAC. Il PID dell'agent passa all'helper con `--parent-pid-file` (`%APPDATA%\DeskPanelMP157\agent.pid`). Se l'helper installato cambia (nuova versione), una nuova UAC rifà la copia. L'helper è ora `WinExe` (nessuna console). L'installer, in disinstallazione, rimuove attività e cartella (UAC solo se l'attività esiste).
+- A6: configurazione con `city_admin1`, `city_country`, `city_lat`, `city_lon`; previsioni per coordinate. Configurazione vecchia (solo nome) o comando `set_city` dalla board: ricerca del nome, poi le coordinate vengono salvate.
+- A7: I/O sommato su tutti i dischi fisici (`PhysicalDrive0..15`, elenco riletto ogni minuto).
+- A8: frequenza = base × `\Processor Information(_Total)\% Processor Performance` (PDH, senza privilegi).
+- A9: il thread di rete usa una sua copia del token (`dp_net_rx_set_token()`, sotto lock); tutte le stringhe dei comandi board → PC passano da `dp_json_escape()`. **Trovato e corretto anche** un abort in chiusura (`dp_net_rx_stop()` chiudeva i socket mentre il thread li usava: `select()` su fd −1); `g_running` ora è atomico.
+- A10: `gen_assets.py` legge i font da `assets/fonts/` (aggiunti Inter Light/Regular/Medium 4.1 + licenza).
+- A11: `panic = "unwind"`; i thread media, audio, meteo, ping, IPC e invio sono riavviati dopo un errore (`supervise.rs`); i lock non vanno più in panico se "avvelenati"; ogni panic finisce in `agent.log`.
+
+Verifiche eseguite:
+- [verificato sul PC] agent: `cargo build --release --locked` e `cargo test --locked` (13/13 test passati), **0 errori, 0 warning**.
+- [verificato sul PC] helper .NET: `dotnet build -c Release --no-restore`, **0 errori, 0 avvisi**.
+- [verificato sul PC] firmware simulatore Win32 (`cmake --build firmware/build`): **0 errori, 0 warning**.
+- [verificato in cloud] firmware ARM statico (`firmware/dist/desk_panel`), fuzzing `dp_json_escape`, ThreadSanitizer su token, rigenerazione font da repo.
+
+Da provare sulla board/PC reale: copertina e metadati su YouTube/Spotify; lista board con CN7 collegato; campo Destinazione; prima attivazione temperatura CPU (una UAC), poi riavvio dell'agent (nessuna UAC); meteo per una città omonima; frequenza CPU che varia; I/O disco con più dischi; firmware sulla board.
 
 ### Lotto B — Rifiniture della board
 

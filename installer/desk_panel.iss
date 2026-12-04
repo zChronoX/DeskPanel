@@ -51,11 +51,34 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Avvia {#MyAppName} e apri le Im
 Filename: "taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "StopDeskPanelAgent"
 
 [Code]
+const
+  CpuTempTask = 'DeskPanel CPU Temp';
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
   Exec('taskkill.exe', '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(250);
+  // L'helper della temperatura CPU si chiude da solo entro 2 s quando l'agent termina:
+  // va aspettato, altrimenti i suoi file nella cartella helper restano bloccati
+  Sleep(2500);
   Result := '';
+end;
+
+// Rimuove l'attivita' pianificata creata dall'agent per la temperatura CPU e la copia protetta
+// dell'helper in Program Files (serve l'amministratore: la richiesta UAC compare solo se
+// l'attivita' esiste davvero)
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+  HelperDir: String;
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    HelperDir := ExpandConstant('{commonpf64}\DeskPanelMP157');
+    if Exec('schtasks.exe', '/query /tn "' + CpuTempTask + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+      ShellExec('runas', 'cmd.exe',
+        '/s /c "schtasks /delete /f /tn "' + CpuTempTask + '" & rmdir /s /q "' + HelperDir + '""',
+        '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
 end;

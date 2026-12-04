@@ -1,4 +1,5 @@
 use base64::Engine;
+use crate::supervise::{spawn_supervised, LockExt};
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::RgbImage;
@@ -6,8 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession,
@@ -16,6 +16,8 @@ use windows::Media::Control::{
 };
 use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+use crate::media_meta::{clean_artist, clean_title, hash_bytes, CoverTracker, CoverVerdict};
 
 const COVER_SIZE: u32 = 310;
 const FILETIME_UNIX_DIFF_100NS: i64 = 116_444_736_000_000_000;
@@ -44,11 +46,10 @@ pub struct MediaMetrics {
 
 struct SharedMediaState {
     latest: Option<MediaMetrics>,
-    art_key: String,
+    cover: CoverTracker,
     art_id: i32,
     art_b64: Option<String>,
     art_rgb: Option<[u8; 3]>,
-    art_retries: u8,
     sent_art_id: i32,
 }
 
@@ -271,26 +272,25 @@ impl MediaWatcher {
     pub fn new() -> Self {
         let state = Arc::new(Mutex::new(SharedMediaState {
             latest: None,
-            art_key: String::new(),
+            cover: CoverTracker::default(),
             art_id: 0,
             art_b64: None,
             art_rgb: None,
-            art_retries: 0,
             sent_art_id: -1,
         }));
         let st_clone = Arc::clone(&state);
         let (tx, rx) = mpsc::channel();
-        thread::spawn(move || Self::worker_loop(st_clone, rx));
+        spawn_supervised("media", move || Self::worker_loop(&st_clone, &rx));
         Self { state, tx }
     }
 
     pub fn request_art_resend(&self) {
-        self.state.lock().unwrap().sent_art_id = -1;
+        self.state.lock_ok().sent_art_id = -1;
     }
 
     pub fn ack_art_sent(&self, art_id: i32) {
         if art_id > 0 {
-            let mut st = self.state.lock().unwrap();
+            let mut st = self.state.lock_ok();
             if st.sent_art_id < art_id {
                 st.sent_art_id = art_id;
             }
@@ -298,7 +298,7 @@ impl MediaWatcher {
     }
 
     pub fn get(&self, include_unsent_art: bool) -> Option<MediaMetrics> {
-        let st = self.state.lock().unwrap();
+        let st = self.state.lock_ok();
         let mut m = st.latest.clone()?;
         if include_unsent_art && st.art_id > 0 && st.sent_art_id != st.art_id {
             m.art_b64 = st.art_b64.clone();
@@ -310,7 +310,7 @@ impl MediaWatcher {
         let _ = self.tx.send(action.to_string());
     }
 
-    fn worker_loop(state: Arc<Mutex<SharedMediaState>>, rx: Receiver<String>) {
+    fn worker_loop(state: &Arc<Mutex<SharedMediaState>>, rx: &Receiver<String>) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -330,8 +330,16 @@ impl MediaWatcher {
                 }
             }
 
-            let polled = Self::poll_once(&mgr, &state);
-            state.lock().unwrap().latest = polled;
+            let polled = Self::poll_once(&mgr, state);
+            {
+                let mut st = state.lock_ok();
+                if polled.is_none() {
+                    st.cover.reset();
+                    st.art_b64 = None;
+                    st.art_rgb = None;
+                }
+                st.latest = polled;
+            }
 
             if let Ok(act) = rx.recv_timeout(Duration::from_millis(400)) {
                 if let Some(sess) = pick_session(&mgr) {
@@ -349,8 +357,13 @@ impl MediaWatcher {
     fn poll_once(mgr: &SM, state: &Arc<Mutex<SharedMediaState>>) -> Option<MediaMetrics> {
         let sess = pick_session(mgr)?;
         let props = sess.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
-        let title: String = props.Title().map(|s| s.to_string_lossy()).unwrap_or_default().trim().chars().take(80).collect();
-        let artist: String = props.Artist().map(|s| s.to_string_lossy()).unwrap_or_default().trim().chars().take(64).collect();
+        let raw_title = props.Title().map(|s| s.to_string_lossy()).unwrap_or_default();
+        let raw_artist = props.Artist().map(|s| s.to_string_lossy()).unwrap_or_default();
+        // Pulizia metadati di YouTube: "Artista - Topic" e titolo con l'artista ripetuto
+        let artist_full = clean_artist(&raw_artist);
+        let title_full = clean_title(&raw_title, &artist_full);
+        let title: String = title_full.chars().take(80).collect();
+        let artist: String = artist_full.chars().take(64).collect();
         if title.is_empty() && artist.is_empty() {
             return None;
         }
@@ -359,32 +372,41 @@ impl MediaWatcher {
         let app = clean_app_name(&app_raw);
         let new_key = format!("{}|{}|{}", app, title, artist);
 
-        let need_try_thumb = {
-            let mut st = state.lock().unwrap();
-            if st.art_key != new_key {
-                st.art_key = new_key;
-                st.art_b64 = None;
-                st.art_rgb = None;
-                st.art_retries = 8;
-            }
-            if st.art_b64.is_none() && st.art_retries > 0 {
-                st.art_retries -= 1;
-                true
-            } else {
-                false
-            }
+        // Copertina: dopo un cambio brano si rilegge a ogni ciclo per qualche secondo (Chrome
+        // aggiorna l'immagine dopo il titolo), poi ogni pochi secondi; si rielabora solo se i byte cambiano.
+        let now = Instant::now();
+        let want_read = {
+            let mut st = state.lock_ok();
+            st.cover.note_track(&new_key, now);
+            st.cover.want_read(now)
         };
 
-        if need_try_thumb {
-            if let Ok(thumb_ref) = props.Thumbnail() {
-                if let Some(raw) = read_thumb_bytes(&thumb_ref) {
-                    if let Some((b64, rgb)) = process_cover_bytes(&raw) {
-                        let mut st = state.lock().unwrap();
-                        st.art_id += 1;
-                        st.art_b64 = Some(b64);
-                        st.art_rgb = Some(rgb);
+        if want_read {
+            if let Some(raw) = props.Thumbnail().ok().and_then(|r| read_thumb_bytes(&r)) {
+                let h = hash_bytes(&raw);
+                let verdict = state.lock_ok().cover.on_bytes(h);
+                if verdict == CoverVerdict::New {
+                    let processed = process_cover_bytes(&raw);
+                    let mut st = state.lock_ok();
+                    match processed {
+                        Some((b64, rgb)) => {
+                            st.art_id += 1;
+                            st.art_b64 = Some(b64);
+                            st.art_rgb = Some(rgb);
+                            st.cover.on_shown(h);
+                        }
+                        None => st.cover.on_failed(h),
                     }
                 }
+            }
+        }
+
+        {
+            let mut st = state.lock_ok();
+            if st.cover.take_clear(now) {
+                // Il brano nuovo non ha copertina: non lasciare quella del brano precedente
+                st.art_b64 = None;
+                st.art_rgb = None;
             }
         }
 
@@ -422,7 +444,7 @@ impl MediaWatcher {
         }
 
         let (art_id, art_rgb) = {
-            let st = state.lock().unwrap();
+            let st = state.lock_ok();
             let aid = if st.art_b64.is_some() { st.art_id } else { 0 };
             (aid, st.art_rgb)
         };

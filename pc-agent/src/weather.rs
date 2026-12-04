@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
+use crate::supervise::{spawn_supervised, LockExt};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread;
 use std::time::Duration;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -18,16 +18,31 @@ pub struct WeatherMetrics {
     pub d_lo: Vec<i32>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct CitySearchResult {
     pub name: String,
     pub admin1: String,
     pub country: String,
+    #[serde(default)]
+    pub latitude: f64,
+    #[serde(default)]
+    pub longitude: f64,
+}
+
+/// Localita' del meteo: con le coordinate le previsioni non dipendono piu' dal nome
+/// (niente omonimi). Senza coordinate (configurazione vecchia o comando "set_city" dalla board)
+/// si cerca il nome e si usa il primo risultato.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WeatherLocation {
+    pub name: String,
+    pub coords: Option<(f64, f64)>,
 }
 
 struct WeatherState {
-    city: String,
+    loc: WeatherLocation,
     latest: Option<WeatherMetrics>,
+    /// Localita' trovata cercando il nome: l'agent la salva nella configurazione
+    resolved: Option<CitySearchResult>,
     dirty: bool,
 }
 
@@ -90,47 +105,43 @@ pub fn search_cities_open_meteo(query: &str) -> Vec<CitySearchResult> {
             }
             let admin1 = item.get("admin1").and_then(|v| v.as_str()).unwrap_or("").to_string();
             let country = item.get("country").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            out.push(CitySearchResult { name, admin1, country });
+            let (Some(latitude), Some(longitude)) = (
+                item.get("latitude").and_then(|v| v.as_f64()),
+                item.get("longitude").and_then(|v| v.as_f64()),
+            ) else {
+                continue;
+            };
+            out.push(CitySearchResult { name, admin1, country, latitude, longitude });
         }
     }
     out
 }
 
-fn fetch_weather(city: &str) -> Option<WeatherMetrics> {
-    let geo_url = format!(
-        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language=it&format=json",
-        url_encode(city)
-    );
-    let geo_val: serde_json::Value = ureq::get(&geo_url)
+fn http_json(url: &str) -> Option<serde_json::Value> {
+    ureq::get(url)
         .set("User-Agent", "DeskPanelMP157-Rust/1.0")
         .timeout(Duration::from_secs(5))
         .call()
         .ok()?
         .into_json()
-        .ok()?;
-    let loc = geo_val.get("results")?.as_array()?.first()?;
-    let lat = loc.get("latitude")?.as_f64()?;
-    let lon = loc.get("longitude")?.as_f64()?;
-    let resolved_name: String = loc
-        .get("name")
-        .and_then(|v| v.as_str())
-        .unwrap_or(city)
-        .chars()
-        .take(32)
-        .collect();
+        .ok()
+}
 
-    let wx_url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6",
+/// Primo risultato della ricerca per nome (solo per localita' senza coordinate)
+fn geocode_first(name: &str) -> Option<CitySearchResult> {
+    search_cities_open_meteo(name).into_iter().next()
+}
+
+pub fn forecast_url(lat: f64, lon: f64) -> String {
+    format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={:.4}&longitude={:.4}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6",
         lat, lon
-    );
-    let wx: serde_json::Value = ureq::get(&wx_url)
-        .set("User-Agent", "DeskPanelMP157-Rust/1.0")
-        .timeout(Duration::from_secs(5))
-        .call()
-        .ok()?
-        .into_json()
-        .ok()?;
+    )
+}
 
+/// Converte la risposta di Open-Meteo nel blocco meteo del protocollo
+pub fn parse_forecast(city: &str, wx: &serde_json::Value) -> Option<WeatherMetrics> {
+    let resolved_name: String = city.chars().take(32).collect();
     let cur = wx.get("current")?;
     let daily = wx.get("daily")?;
 
@@ -181,50 +192,110 @@ fn fetch_weather(city: &str) -> Option<WeatherMetrics> {
     })
 }
 
+/// Restituisce il meteo e, se la localita' non aveva coordinate, quella trovata cercando il nome
+fn fetch_weather(loc: &WeatherLocation) -> (Option<WeatherMetrics>, Option<CitySearchResult>) {
+    let (name, lat, lon, resolved) = match loc.coords {
+        Some((lat, lon)) => (loc.name.clone(), lat, lon, None),
+        None => {
+            let Some(found) = geocode_first(&loc.name) else {
+                return (None, None);
+            };
+            (found.name.clone(), found.latitude, found.longitude, Some(found))
+        }
+    };
+    let wx = http_json(&forecast_url(lat, lon)).and_then(|v| parse_forecast(&name, &v));
+    (wx, resolved)
+}
+
 impl WeatherWatcher {
-    pub fn new(initial_city: &str) -> Self {
+    pub fn new(initial: WeatherLocation) -> Self {
         let pair = Arc::new((
             Mutex::new(WeatherState {
-                city: initial_city.to_string(),
+                loc: initial,
                 latest: None,
+                resolved: None,
                 dirty: true,
             }),
             Condvar::new(),
         ));
         let p_clone = Arc::clone(&pair);
-        thread::spawn(move || {
-            loop {
-                let city = {
-                    let mut st = p_clone.0.lock().unwrap();
-                    st.dirty = false;
-                    st.city.clone()
-                };
-                if let Some(wx) = fetch_weather(&city) {
-                    p_clone.0.lock().unwrap().latest = Some(wx);
+        spawn_supervised("meteo", move || loop {
+            let loc = {
+                let mut st = p_clone.0.lock_ok();
+                st.dirty = false;
+                st.loc.clone()
+            };
+            let (wx, resolved) = fetch_weather(&loc);
+            {
+                let mut st = p_clone.0.lock_ok();
+                // Se nel frattempo la localita' e' cambiata, il risultato non vale piu'
+                if st.loc == loc {
+                    if let Some(found) = resolved {
+                        st.loc.coords = Some((found.latitude, found.longitude));
+                        st.loc.name = found.name.clone();
+                        st.resolved = Some(found);
+                    }
+                    if wx.is_some() {
+                        st.latest = wx;
+                    }
                 }
-                let guard = p_clone.0.lock().unwrap();
-                if !guard.dirty {
-                    let _ = p_clone.1.wait_timeout(guard, Duration::from_secs(900));
-                }
+            }
+            let guard = p_clone.0.lock_ok();
+            if !guard.dirty {
+                // Ogni 15 minuti; se l'ultimo tentativo e' fallito si riprova dopo 1 minuto
+                let wait = if guard.latest.is_some() { 900 } else { 60 };
+                let _ = p_clone.1.wait_timeout(guard, Duration::from_secs(wait));
             }
         });
         Self { pair }
     }
 
-    pub fn set_city(&self, city: &str) {
-        let c = city.trim();
-        if c.is_empty() {
+    pub fn set_location(&self, loc: WeatherLocation) {
+        if loc.name.trim().is_empty() {
             return;
         }
-        let mut st = self.pair.0.lock().unwrap();
-        if !st.city.eq_ignore_ascii_case(c) || st.latest.is_none() {
-            st.city = c.to_string();
+        let mut st = self.pair.0.lock_ok();
+        if st.loc != loc || st.latest.is_none() {
+            st.loc = loc;
+            st.latest = None;
             st.dirty = true;
             self.pair.1.notify_all();
         }
     }
 
+    /// Localita' trovata cercando un nome senza coordinate (da salvare nella configurazione)
+    pub fn take_resolved(&self) -> Option<CitySearchResult> {
+        self.pair.0.lock_ok().resolved.take()
+    }
+
     pub fn get(&self) -> Option<WeatherMetrics> {
-        self.pair.0.lock().unwrap().latest.clone()
+        self.pair.0.lock_ok().latest.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_sample_forecast() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"current":{"temperature_2m":18.44,"relative_humidity_2m":61,"weather_code":2,"wind_speed_10m":12.26},
+                "daily":{"time":["2026-12-03","2026-12-04","2026-12-05"],"weather_code":[2,61,3],
+                "temperature_2m_max":[19.2,17.6,16.1],"temperature_2m_min":[11.0,10.4,9.5]}}"#,
+        )
+        .unwrap();
+        let m = parse_forecast("Catania", &v).unwrap();
+        assert_eq!(m.city, "Catania");
+        assert_eq!(m.temp, 18.4);
+        assert_eq!(m.hum, 61);
+        assert_eq!(m.d_wday, vec![5, 6]); // venerdi', sabato
+        assert_eq!(m.d_hi, vec![18, 16]);
+    }
+
+    #[test]
+    fn forecast_url_uses_coords() {
+        let u = forecast_url(37.502669, 15.087269);
+        assert!(u.contains("latitude=37.5027&longitude=15.0873"));
     }
 }

@@ -1,24 +1,34 @@
 #!/usr/bin/env python3
 """
 Genera gli asset C per Desk Panel MP157:
-1. Font Inter (Light 300, Regular 400, Medium 500) subsettati e con cifre tabulari
+1. Font (Light 300, Regular 400, Medium 500) subsettati e con cifre tabulari
    ('tnum': '0'..'9' rimappati sui glifi tabulari zero.tf..nine.tf) per TinyTTF.
+   I font sorgente stanno nel repository, in assets/fonts/ (mai in cartelle temporanee).
 2. Icone minimaliste in formato LVGL v9 LV_COLOR_FORMAT_A8 (8x supersampling Lanczos).
+
+Uso (dalla radice del repository o da qualsiasi cartella):
+    python firmware/tools/gen_assets.py
+Richiede: pip install fonttools pillow
 """
 import io
 import math
 import pathlib
-import zipfile
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+ROOT = pathlib.Path(__file__).resolve().parent.parent  # cartella firmware/
+REPO_ROOT = ROOT.parent
 ASSETS_DIR = ROOT / "src" / "assets"
-ZIP_PATH = pathlib.Path(
-    r"C:\Users\Giovanni\.gemini\antigravity\brain\80653c00-4a23-448e-a308-77d688fc7a7e\scratch\Inter-4.1.zip"
-)
+FONT_DIR = REPO_ROOT / "assets" / "fonts"
+
+# Font della board: file statici nel repository (pesi 300 / 400 / 500)
+FONT_FILES = {
+    "light": FONT_DIR / "Inter" / "Inter-Light.ttf",
+    "regular": FONT_DIR / "Inter" / "Inter-Regular.ttf",
+    "medium": FONT_DIR / "Inter" / "Inter-Medium.ttf",
+}
 
 KEEP_CHARS = (
     "".join(chr(c) for c in range(0x20, 0x7F))
@@ -40,9 +50,12 @@ DIGIT_MAP = {
 }
 
 
-def build_tnum_subset_ttf(zf: zipfile.ZipFile, member: str) -> bytes:
-    raw = zf.read(member)
-    tt = TTFont(io.BytesIO(raw))
+def build_tnum_subset_ttf(path: pathlib.Path) -> bytes:
+    if not path.is_file():
+        raise SystemExit(f"[font] File mancante: {path} (i font sorgente vanno in assets/fonts/)")
+    member = path.name
+    # recalcTimestamp=False: stessa data del file sorgente, cosi' i file generati non cambiano a ogni esecuzione
+    tt = TTFont(str(path), recalcTimestamp=False)
     glyph_set = set(tt.getGlyphOrder())
 
     # Rimappa '0'..'9' sui glifi tabulari (.tf) prima del subsetting
@@ -88,10 +101,9 @@ def format_c_array(name: str, data: bytes) -> str:
 
 def generate_fonts():
     ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(ZIP_PATH) as zf:
-        light = build_tnum_subset_ttf(zf, "extras/ttf/Inter-Light.ttf")
-        regular = build_tnum_subset_ttf(zf, "extras/ttf/Inter-Regular.ttf")
-        medium = build_tnum_subset_ttf(zf, "extras/ttf/Inter-Medium.ttf")
+    light = build_tnum_subset_ttf(FONT_FILES["light"])
+    regular = build_tnum_subset_ttf(FONT_FILES["regular"])
+    medium = build_tnum_subset_ttf(FONT_FILES["medium"])
 
     h_text = """#ifndef INTER_FONTS_DATA_H
 #define INTER_FONTS_DATA_H

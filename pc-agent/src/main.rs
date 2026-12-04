@@ -4,8 +4,11 @@ mod audio;
 mod collectors;
 mod config;
 mod daemon;
+mod discovery_logic;
 mod media;
+mod media_meta;
 mod nvml;
+mod supervise;
 mod tray;
 mod ui;
 mod weather;
@@ -17,6 +20,7 @@ use std::thread;
 use std::time::Duration;
 
 fn main() {
+    supervise::install_panic_log();
     let args: Vec<String> = env::args().collect();
 
     let dump_ui_path = args
@@ -39,7 +43,7 @@ fn main() {
     if is_once {
         let cfg = config::load_config();
         let media = media::MediaWatcher::new();
-        let weather = weather::WeatherWatcher::new(&cfg.city);
+        let weather = weather::WeatherWatcher::new(cfg.weather_location());
         let audio = audio::AudioController::new();
         let ping = collectors::PingWatcher::new();
         let cpu_temp = collectors::PawnIOCpuTempReader::new();

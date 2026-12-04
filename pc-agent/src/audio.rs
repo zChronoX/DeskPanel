@@ -1,9 +1,9 @@
 use serde::{Deserialize, Serialize};
+use crate::supervise::{spawn_supervised, LockExt};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 
 use windows::core::{Interface, PWSTR};
@@ -93,17 +93,17 @@ impl AudioController {
         let ch_clone = Arc::clone(&channels);
         let (tx, rx) = mpsc::channel();
 
-        thread::spawn(move || Self::worker_loop(ch_clone, rx));
+        spawn_supervised("audio", move || Self::worker_loop(&ch_clone, &rx));
 
         Self { channels, tx }
     }
 
     pub fn get_channels(&self) -> Vec<AudioChannel> {
-        self.channels.lock().unwrap().clone()
+        self.channels.lock_ok().clone()
     }
 
     pub fn find_channel_for_app(&self, app_name: &str) -> Option<AudioChannel> {
-        let list = self.channels.lock().unwrap();
+        let list = self.channels.lock_ok();
         if list.is_empty() {
             return None;
         }
@@ -129,7 +129,7 @@ impl AudioController {
         let _ = self.tx.send(AudioCmd::ToggleMute(target_id.to_string()));
     }
 
-    fn worker_loop(channels: Arc<Mutex<Vec<AudioChannel>>>, rx: Receiver<AudioCmd>) {
+    fn worker_loop(channels: &Arc<Mutex<Vec<AudioChannel>>>, rx: &Receiver<AudioCmd>) {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
@@ -258,7 +258,7 @@ impl AudioController {
                             });
                         }
 
-                        *channels.lock().unwrap() = out;
+                        *channels.lock_ok() = out;
                     }
                 }
             }

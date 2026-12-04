@@ -2,6 +2,7 @@
 #define DP_PROTOCOL_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define DP_WEATHER_MAX_DAYS 5
@@ -151,6 +152,12 @@ typedef struct {
 } dp_board_cfg_cmd_t;
 
 bool dp_parse_metrics_json(const char *line, dp_metrics_t *out);
+
+/**
+ * Copia src in dst con l'escape JSON (virgolette, backslash, caratteri di controllo), senza
+ * virgolette esterne. Tronca senza spezzare una sequenza di escape. Restituisce dst.
+ */
+const char *dp_json_escape(char *dst, size_t cap, const char *src);
 bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out);
 
 #endif /* DP_PROTOCOL_H */

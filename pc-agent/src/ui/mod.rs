@@ -2,6 +2,7 @@ pub mod icons;
 pub mod theme;
 
 use crate::config::{AgentConfig, DaemonSnapshot, DiscoveredBoard};
+use crate::discovery_logic::{link_kind, link_label};
 use crate::daemon::ipc_request;
 use crate::weather::CitySearchResult;
 
@@ -131,6 +132,10 @@ impl DesktopPanelApp {
                     } else {
                         self.edit_cfg.board = snap.cfg.board.clone();
                         self.edit_cfg.cpu_temp = snap.cfg.cpu_temp;
+                        // Con la ricerca automatica la destinazione la decide l'agent: mostrare quella vera
+                        if snap.cfg.auto_discover {
+                            self.edit_cfg.board_target = snap.cfg.board_target.clone();
+                        }
                     }
                     self.snap = snap;
                 }
@@ -456,12 +461,26 @@ impl DesktopPanelApp {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Destinazione:").font(font_med(13.5)).color(t.ink));
                 ui.add_space(8.0);
-                ui.add_enabled(
-                    !self.edit_cfg.auto_discover,
-                    egui::TextEdit::singleline(&mut self.edit_cfg.board_target)
-                        .desired_width(180.0)
-                        .margin(egui::Margin::symmetric(10.0, 6.0)),
-                );
+                if self.edit_cfg.auto_discover {
+                    // Valore reale: la board collegata adesso, altrimenti l'ultima trovata
+                    let mut shown = if self.snap.connected {
+                        self.snap.active_target.clone()
+                    } else {
+                        self.snap.cfg.board_target.clone()
+                    };
+                    ui.add_enabled(
+                        false,
+                        egui::TextEdit::singleline(&mut shown)
+                            .desired_width(180.0)
+                            .margin(egui::Margin::symmetric(10.0, 6.0)),
+                    );
+                } else {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.edit_cfg.board_target)
+                            .desired_width(180.0)
+                            .margin(egui::Margin::symmetric(10.0, 6.0)),
+                    );
+                }
                 if !self.edit_cfg.auto_discover && glass_button(ui, t, "Connetti", false).clicked() {
                     self.sync_pc();
                 }
@@ -499,19 +518,37 @@ impl DesktopPanelApp {
                             ui.horizontal(|ui| {
                                 let (ir, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
                                 icons::icon_wifi(ui.painter(), ir, t.accent);
-                                let kind = if b.ip == "127.0.0.1" {
-                                    "Simulatore locale"
-                                } else {
-                                    "Wi-Fi / LAN"
-                                };
+                                // Strada attiva (se collegata) e strade di riserva della stessa board
+                                let paths = b.all_addrs();
+                                let active_addr = paths
+                                    .iter()
+                                    .find(|a| self.snap.connected && **a == self.snap.active_target)
+                                    .cloned()
+                                    .unwrap_or_else(|| b.addr());
+                                let active_ip = active_addr.rsplit_once(':').map(|x| x.0).unwrap_or("");
+                                let kind = link_label(link_kind(active_ip));
                                 ui.label(
-                                    RichText::new(format!("{}  ·  {}:{}", b.host, b.ip, b.port))
+                                    RichText::new(format!("{}  ·  {}", b.host, active_addr))
                                         .font(font_semi(13.2))
                                         .color(t.ink),
                                 );
                                 ui.label(RichText::new(kind).size(12.0).color(t.muted));
+                                let spare: Vec<String> = paths
+                                    .iter()
+                                    .filter(|a| **a != active_addr)
+                                    .map(|a| {
+                                        let ip = a.rsplit_once(':').map(|x| x.0).unwrap_or("");
+                                        format!("{} {}", link_label(link_kind(ip)), a)
+                                    })
+                                    .collect();
+                                if !spare.is_empty() {
+                                    ui.label(
+                                        RichText::new(format!("riserva: {}", spare.join(", ")))
+                                            .size(11.5)
+                                            .color(t.muted),
+                                    );
+                                }
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    let active_addr = format!("{}:{}", b.ip, b.port);
                                     let is_cur = self.snap.active_target == active_addr && self.snap.connected;
                                     let lbl = if is_cur { "Connesso" } else { "Seleziona" };
                                     if glass_button(ui, t, lbl, false).clicked() {
@@ -777,8 +814,9 @@ impl DesktopPanelApp {
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if glass_button(ui, t, "Imposta", false).clicked() {
-                                        self.edit_cfg.city = item.name.clone();
-                                        self.city_query = item.name;
+                                        // Nome, regione, paese e coordinate: niente omonimi
+                                        self.edit_cfg.set_city_from(&item);
+                                        self.city_query = item.name.clone();
                                         self.sync_pc();
                                     }
                                 });
