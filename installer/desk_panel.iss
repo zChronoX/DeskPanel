@@ -1,7 +1,7 @@
 ; Inno Setup 6 Script — Desk Panel MP157 (Rust Background Agent + Native Settings)
 
 #define MyAppName "Desk Panel MP157"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.3.1"
 #define MyAppPublisher "Giovanni — STM32MP157 Project"
 #define MyAppExeName "desk_panel_agent.exe"
 
@@ -46,10 +46,12 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\pc-agent\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\pc-agent\assets\desk_panel.ico"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\pc-agent\pawnio-helper\bin\Release\net8.0-windows\*"; DestDir: "{app}\helper"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\firmware\dist\desk_panel"; DestDir: "{app}\firmware"; Flags: ignoreversion
 ; Licenza SIL OFL 1.1 di Google Sans Flex (font incluso nell'app e nel firmware): va distribuita con il font
 Source: "..\assets\fonts\GoogleSansFlex\OFL.txt"; DestDir: "{app}\licenses"; DestName: "GoogleSansFlex-OFL.txt"; Flags: ignoreversion
+
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\helper"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -75,26 +77,48 @@ var
   ResultCode: Integer;
 begin
   Exec('taskkill.exe', '/F /IM {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  // L'helper della temperatura CPU si chiude da solo entro 2 s quando l'agent termina:
-  // va aspettato, altrimenti i suoi file nella cartella helper restano bloccati
-  Sleep(2500);
+  // Se e' presente il vecchio servizio ausiliario CPU (v1.3.0), attende che si chiuda alla terminazione dell'agent
+  if DirExists(ExpandConstant('{app}\helper')) then
+    Sleep(2500);
   Result := '';
 end;
 
-// Rimuove l'attivita' pianificata creata dall'agent per la temperatura CPU e la copia protetta
-// dell'helper in Program Files (serve l'amministratore: la richiesta UAC compare solo se
-// l'attivita' esiste davvero)
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+function NeedsLegacyCpuTempCleanup(): Boolean;
+begin
+  Result :=
+    DirExists(ExpandConstant('{commonpf64}\DeskPanelMP157\cpu-temp-helper')) or
+    FileExists(ExpandConstant('{userappdata}\DeskPanelMP157\cpu_temp_task.id'));
+end;
+
+// Rimuove l'attivita' pianificata elevata delle versioni <= 1.3.0 e la cartella in Program Files.
+// Una sola richiesta UAC, e solo se esiste davvero la cartella o il file marcatore.
+// Se l'utente rifiuta l'UAC, prosegue senza errori e riprovera' al prossimo aggiornamento/disinstallazione.
+procedure CleanupLegacyCpuTempHelper();
 var
   ResultCode: Integer;
-  HelperDir: String;
+  HelperRoot: String;
+  MarkerFile: String;
+begin
+  if not NeedsLegacyCpuTempCleanup() then
+    Exit;
+
+  HelperRoot := ExpandConstant('{commonpf64}\DeskPanelMP157');
+  MarkerFile := ExpandConstant('{userappdata}\DeskPanelMP157\cpu_temp_task.id');
+  ShellExec('runas', 'cmd.exe',
+    '/s /c "schtasks /end /tn "' + CpuTempTask + '" & schtasks /delete /f /tn "' + CpuTempTask + '" & rmdir /s /q "' + HelperRoot + '""',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if not DirExists(HelperRoot) and FileExists(MarkerFile) then
+    DeleteFile(MarkerFile);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    CleanupLegacyCpuTempHelper();
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
-  begin
-    HelperDir := ExpandConstant('{commonpf64}\DeskPanelMP157');
-    if Exec('schtasks.exe', '/query /tn "' + CpuTempTask + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
-      ShellExec('runas', 'cmd.exe',
-        '/s /c "schtasks /delete /f /tn "' + CpuTempTask + '" & rmdir /s /q "' + HelperDir + '""',
-        '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  end;
+    CleanupLegacyCpuTempHelper();
 end;

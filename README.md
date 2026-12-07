@@ -8,7 +8,7 @@
   <br /><br />
 
   [![CI Build](https://img.shields.io/github/actions/workflow/status/zChronoX/DeskPanel/build.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=Build)](https://github.com/zChronoX/DeskPanel/actions)
-  [![Version](https://img.shields.io/badge/Version-v1.3.0-0A6CF0?style=flat-square)](docs/piano-lotti-G-K.md)
+  [![Version](https://img.shields.io/badge/Version-v1.3.1-0A6CF0?style=flat-square)](docs/piano-v1.3.1.md)
   [![Hardware](https://img.shields.io/badge/Target-STM32MP157F--DK2-0A6CF0?style=flat-square&logo=stmicroelectronics&logoColor=white)](https://www.st.com/en/evaluation-tools/stm32mp157f-dk2.html)
   [![Firmware](https://img.shields.io/badge/Firmware-C11%20%C2%B7%20LVGL%20v9.2-1E293B?style=flat-square&logo=c&logoColor=white)](firmware/)
   [![PC Agent](https://img.shields.io/badge/Windows%20Agent-Rust%20Native-D97714?style=flat-square&logo=rust&logoColor=white)](pc-agent/)
@@ -70,7 +70,7 @@ The UI uses a custom **Liquid Glass** design language engineered to stay lightwe
   - **Guided 5-Step USB First-Time Setup (`CN7`)**: scan and connect to 2.4 GHz Wi-Fi from your PC without serial console typing, generate a CSPRNG **LAN security code**, toggle **SSH (Dropbear, off by default)**, and deploy **SHA-256 verified firmware OTA**.
   - **LAN Security & Safe Board Execution**: privileged commands (`set_wifi`, `set_ssh`, `fw_ota`) require the LAN token over Wi-Fi/Ethernet or an authenticated direct USB connection; no credentials or secrets are baked into public Buildroot images.
   - **Windows Lock / Monitor Sleep Sync (`Win+L`)**: automatically transitions the board to Ambient Clock or blackout when Windows locks or sleeps.
-  - **Anti-Cheat Friendly CPU Temp Option**: the optional *LibreHardwareMonitor + PawnIO* helper is **off by default**; enabling it once registers the protected `DeskPanel CPU Temp` scheduled task so later runs need no UAC prompts.
+  - **Read-Only CPU Temperature & Power (MSI Afterburner)**: reads `CPU temperature` and `CPU power` directly from MSI Afterburner's `MAHMSharedMemory` (read-only, zero custom drivers, no UAC prompts, anti-cheat friendly). Keep MSI Afterburner running with both sensors enabled in its *Monitoring* tab.
 
 ---
 
@@ -82,7 +82,7 @@ flowchart LR
         NVML["NVIDIA NVML\n(nvml.dll)"] --> AGENT
         GSMTC["WinRT GSMTC\n(Spotify / YouTube + Cover)"] --> AGENT
         CA["CoreAudio COM\n(Per-app Mixer)"] --> AGENT
-        PAWN["PawnIO Helper\n(Optional ON/OFF)"] -.-> AGENT
+        AB["MSI Afterburner\n(MAHMSharedMemory, Read-Only)"] -.-> AGENT
         AGENT["Rust Background Agent\n(System Tray + IPC + Updater)"] <--> UI["Liquid Glass UI\n(8 Pages EN/IT)"]
     end
 
@@ -116,8 +116,7 @@ flowchart LR
 │   └── desk_panel.iss          # Bilingual (EN/IT) Inno Setup 6 script for DeskPanel_Setup.exe
 ├── pc-agent/                   # Native Windows Rust service & Liquid Glass settings UI
 │   ├── assets/                 # Multi-res .ico icon and Google Sans Flex TTF fonts
-│   ├── pawnio-helper/          # Optional .NET 8 CPU temperature helper (PawnIO)
-│   └── src/                    # Rust modules (daemon, i18n, updater, gaming/RTSS, fw_ota, nvml, media, audio, weather, ui/)
+│   └── src/                    # Rust modules (daemon, afterburner, i18n, updater, gaming/RTSS, fw_ota, nvml, media, audio, weather, ui/)
 └── scripts/                    # PowerShell build, CPU measurement, simulator and deploy scripts
 ```
 
@@ -128,8 +127,8 @@ flowchart LR
 | Connector / Switch | Purpose | Desk Operation |
 | :--- | :--- | :--- |
 | **`CN6` (`PWR_IN` USB-C)** | `5 V / 3 A` power input (USB-C ↔ USB-C) | **Connected** (single cable required once on Wi-Fi) |
-| **`CN7` (`USB_OTG` USB-C)** | DFU microSD flashing & USB RNDIS setup (`192.168.7.1`) | **Connected for first-time setup** in the app wizard; optional later |
-| **`CN11` (`ST-LINK` micro-USB)** | Linux serial console (`115200 8N1`) | Disconnected (advanced debugging only) |
+| **`CN7` (`USB_OTG` USB-C)** | DFU microSD flashing & USB CDC-NCM setup (`192.168.7.1`) | **Connected for first-time setup** in the app wizard; optional later |
+| **`CN11` (`ST-LINK` micro-USB)** | Linux serial console (`115200 8N1`) | Disconnected (advanced debugging only; on the public Buildroot image `root` has a locked password until set via the setup wizard SSH step, so serial login is intentionally unavailable out of the box) |
 | **`SW1` (`BOOT0` / `BOOT2`)** | `ON / ON` (`1 / 1`) = Normal boot from microSD<br>`OFF / OFF` (`0 / 0`) = Forced USB Boot (DFU flash) | Set to **`ON / ON`** |
 
 ---
@@ -153,7 +152,7 @@ Use your own microSD card (keep the factory ST card untouched) with either suppo
 
 #### Option A — Minimal Buildroot Image *(Recommended: fast boot, zero ST splash logos, SSH off by default)*
 1. Flip `SW1` switches to `OFF / OFF`, connect `CN6` (power) and `CN7` (data to PC), and flash `buildroot\dist\flashlayout\flash.tsv` *(Binaries path = `...\buildroot\dist\flashlayout`)* with **STM32CubeProgrammer** (or build from source in WSL via `.\scripts\build-buildroot.ps1`).
-2. Switch `SW1` back to `ON / ON` and reboot while leaving `CN7` plugged in: Windows detects the USB network (`192.168.7.1`) and the PC app opens the **5-step setup wizard** to configure Wi-Fi, LAN security code and SSH toggle without using a serial console.
+2. Switch `SW1` back to `ON / ON` and reboot while leaving `CN7` plugged in: Windows detects the USB CDC-NCM network (`192.168.7.1`) and the PC app opens the **5-step setup wizard** to configure Wi-Fi, LAN security code and SSH toggle without using a serial console. Note: on the public image, `root` has no usable password until set in the SSH step (serial console login is disabled by design), and turning SSH off from the *System* page stops Dropbear while keeping the configured `root` password.
 
 #### Option B — ST OpenSTLinux Starter Package
 1. **Flash OpenSTLinux to microSD** (step-by-step instructions in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md)), then set `SW1` back to `ON / ON`.
@@ -170,7 +169,7 @@ Use your own microSD card (keep the factory ST card untouched) with either suppo
 ### Windows 11 Prerequisites
 - **MinGW-w64 (GCC + WinRes)**, **CMake** and **Ninja**
 - **Rust (`stable-x86_64-pc-windows-gnu`)**
-- **.NET 8 SDK** *(optional PawnIO CPU temperature helper)* and **Inno Setup 6** *(to package `DeskPanel_Setup.exe`)*
+- **Inno Setup 6** *(to package `DeskPanel_Setup.exe`)*
 - *(Optional to rebuild the Linux ARM binary or Buildroot image)*: **WSL2 (`Ubuntu 24.04`)** with `gcc-arm-linux-gnueabihf`, `cmake` and `ninja-build`
 
 ### Clone & Full Build
@@ -179,7 +178,7 @@ Use your own microSD card (keep the factory ST card untouched) with either suppo
 git clone --recurse-submodules https://github.com/zChronoX/DeskPanel.git
 cd DeskPanel
 
-# Builds Win32 Simulator, PawnIO Helper, Rust Agent, and DeskPanel_Setup.exe
+# Builds Win32 Simulator, Rust Agent, and DeskPanel_Setup.exe
 # (add -BuildArm to cross-compile firmware/dist/desk_panel in WSL too)
 .\scripts\build-all.ps1 -BuildArm
 ```

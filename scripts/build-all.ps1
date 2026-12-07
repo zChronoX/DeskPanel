@@ -2,10 +2,9 @@
 .SYNOPSIS
   Compila l'intero progetto Desk Panel MP157:
   1. Firmware C11 + LVGL v9.2 per Simulatore Windows (MinGW-w64 + Ninja)
-  2. Helper opzionale .NET 8 CPU Temp (LibreHardwareMonitor + PawnIO)
-  3. Agent & UI Desktop nativa in Rust (Release LTO)
-  4. Installer Windows DeskPanel_Setup.exe (Inno Setup 6)
-  5. (Opzionale -BuildArm) Firmware statico Linux ARM Cortex-A7 tramite WSL
+  2. Agent & UI Desktop nativa in Rust (Release LTO)
+  3. Installer Windows DeskPanel_Setup.exe (Inno Setup 6)
+  4. (Opzionale -BuildArm) Firmware statico Linux ARM Cortex-A7 tramite WSL
 #>
 param(
     [switch]$BuildArm
@@ -25,23 +24,19 @@ if ($BuildArm) {
     if ($LASTEXITCODE -ne 0) { throw "Cross-compilazione ARM fallita (exit $LASTEXITCODE)." }
 }
 
-Write-Host "=== [1/4] Compilazione Simulatore Firmware LVGL (Win32) ===" -ForegroundColor Cyan
+Write-Host "=== [1/3] Compilazione Simulatore Firmware LVGL (Win32) ===" -ForegroundColor Cyan
 cmake -B "$RepoRoot\firmware\build" -S "$RepoRoot\firmware" -G Ninja -DCMAKE_BUILD_TYPE=Release
 if ($LASTEXITCODE -ne 0) { throw "Configurazione CMake Win32 fallita." }
 cmake --build "$RepoRoot\firmware\build"
 if ($LASTEXITCODE -ne 0) { throw "Build Simulatore Win32 fallita." }
 
-Write-Host "=== [2/4] Compilazione Helper opzionale PawnIO (.NET 8) ===" -ForegroundColor Cyan
-dotnet build "$RepoRoot\pc-agent\pawnio-helper\cpu_temp_helper.csproj" -c Release --nologo
-if ($LASTEXITCODE -ne 0) { throw "Build Helper .NET 8 fallita." }
-
-Write-Host "=== [3/4] Compilazione Agent & UI Liquid Glass (Rust Release) ===" -ForegroundColor Cyan
+Write-Host "=== [2/3] Compilazione Agent & UI Liquid Glass (Rust Release) ===" -ForegroundColor Cyan
 cargo test --locked --manifest-path "$RepoRoot\pc-agent\Cargo.toml"
 if ($LASTEXITCODE -ne 0) { throw "Test unitari Rust falliti." }
 cargo build --release --locked --manifest-path "$RepoRoot\pc-agent\Cargo.toml"
 if ($LASTEXITCODE -ne 0) { throw "Build Rust Release fallita." }
 
-Write-Host "=== [4/4] Creazione Installer Windows (Inno Setup 6) ===" -ForegroundColor Cyan
+Write-Host "=== [3/3] Creazione Installer Windows (Inno Setup 6) ===" -ForegroundColor Cyan
 if (-not (Test-Path "$RepoRoot\firmware\dist\desk_panel")) {
     throw "Binario ARM firmware\dist\desk_panel mancante: esegui .\scripts\build-all.ps1 -BuildArm per generarlo."
 }

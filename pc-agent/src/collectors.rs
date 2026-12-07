@@ -1,6 +1,6 @@
 use crate::audio::{AudioChannel, AudioController};
 use crate::supervise::{spawn_supervised, LockExt};
-use crate::config::{config_dir, AgentConfig, DiscoveredBoard, PAWNIO_PORT};
+use crate::config::{AgentConfig, DiscoveredBoard};
 use crate::discovery_logic::group_boards;
 use crate::gaming::{GamingMetrics, GamingSummary, GamingTracker};
 use crate::media::{MediaMetrics, MediaWatcher};
@@ -11,11 +11,9 @@ use crate::weather::{WeatherMetrics, WeatherWatcher};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::env;
-use std::io::{BufRead, BufReader, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
-use std::path::{Path, PathBuf};
-use std::os::windows::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::path::PathBuf;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -26,15 +24,14 @@ use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Ioctl::IOCTL_DISK_PERFORMANCE;
 use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Performance::{
     PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterValue,
     PdhOpenQueryW, PDH_FMT_COUNTERVALUE, PDH_FMT_DOUBLE,
 };
-use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 #[repr(C)]
 struct LastInputInfo {
@@ -148,385 +145,8 @@ impl PingWatcher {
     }
 }
 
-// ------------------------------- Temperatura CPU Opzionale (PawnIO + LHM)
-struct PawnIOInner {
-    enabled: bool,
-    stream: Option<TcpStream>,
-    last_val: Option<f32>,
-    last_poll: Instant,
-    launch_attempted: bool,
-}
-
-pub struct PawnIOCpuTempReader {
-    inner: Mutex<PawnIOInner>,
-}
-
-fn find_cpu_helper_exe() -> Option<PathBuf> {
-    if let Ok(exe) = env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let bundled = dir.join("helper").join("cpu_temp_helper.exe");
-            if bundled.exists() {
-                return Some(bundled);
-            }
-            let sibling = dir.join("cpu_temp_helper.exe");
-            if sibling.exists() {
-                return Some(sibling);
-            }
-            // Percorso di sviluppo nel repository
-            if let Some(root) = dir.parent().and_then(|p| p.parent()).and_then(|p| p.parent()) {
-                let dev = root
-                    .join("pc-agent")
-                    .join("pawnio-helper")
-                    .join("bin")
-                    .join("Release")
-                    .join("net8.0-windows")
-                    .join("cpu_temp_helper.exe");
-                if dev.exists() {
-                    return Some(dev);
-                }
-            }
-        }
-    }
-    let rel = PathBuf::from("pc-agent/pawnio-helper/bin/Release/net8.0-windows/cpu_temp_helper.exe");
-    if rel.exists() {
-        return Some(rel);
-    }
-    None
-}
-
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-impl PawnIOCpuTempReader {
-    pub fn new() -> Self {
-        Self {
-            inner: Mutex::new(PawnIOInner {
-                enabled: false,
-                stream: None,
-                last_val: None,
-                last_poll: Instant::now() - Duration::from_secs(5),
-                launch_attempted: false,
-            }),
-        }
-    }
-
-    pub fn set_enabled(&self, enabled: bool) {
-        let mut g = self.inner.lock_ok();
-        if g.enabled == enabled {
-            return;
-        }
-        g.enabled = enabled;
-        g.launch_attempted = false;
-        if !enabled {
-            Self::stop_helper(&mut g);
-            g.last_val = None;
-        }
-    }
-
-    pub fn close(&self) {
-        let mut g = self.inner.lock_ok();
-        g.enabled = false;
-        Self::stop_helper(&mut g);
-    }
-
-    fn stop_helper(g: &mut PawnIOInner) {
-        if let Some(mut s) = g.stream.take() {
-            let _ = s.write_all(b"quit\n");
-            let _ = s.flush();
-        } else if let Ok(mut s) = TcpStream::connect_timeout(
-            &SocketAddr::from((Ipv4Addr::LOCALHOST, PAWNIO_PORT)),
-            Duration::from_millis(250),
-        ) {
-            let _ = s.write_all(b"quit\n");
-        }
-    }
-
-    fn ensure_started(g: &mut PawnIOInner) -> bool {
-        if g.stream.is_some() {
-            return true;
-        }
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, PAWNIO_PORT));
-        if let Ok(s) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) {
-            let _ = s.set_read_timeout(Some(Duration::from_millis(900)));
-            let _ = s.set_write_timeout(Some(Duration::from_millis(900)));
-            g.stream = Some(s);
-            return true;
-        }
-        if g.launch_attempted {
-            return false;
-        }
-        let Some(helper_exe) = find_cpu_helper_exe() else {
-            return false;
-        };
-        g.launch_attempted = true;
-
-        // L'avvio (con l'eventuale richiesta UAC) gira in un thread a parte: il thread che manda
-        // i dati alla board non resta mai fermo ad aspettare la conferma dell'utente.
-        // Le letture successive si collegano da sole appena l'helper e' in ascolto.
-        thread::spawn(move || Self::launch_helper(helper_exe));
-        false
-    }
-
-    fn launch_helper(helper_exe: PathBuf) {
-        // L'helper riceve il PID dell'agent e si chiude da solo se l'agent termina,
-        // cosi' non resta attivo come amministratore con PawnIO aperto.
-        let args = format!("--port {} --parent-pid {}", PAWNIO_PORT, std::process::id());
-        let work_dir = helper_exe.parent().unwrap_or(Path::new(".")).to_path_buf();
-
-        let is_admin = unsafe { IsUserAnAdmin().as_bool() };
-        if is_admin {
-            let _ = Command::new(&helper_exe)
-                .args(args.split_whitespace())
-                .current_dir(&work_dir)
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn();
-            return;
-        }
-
-        // Senza privilegi: attivita' pianificata con privilegi elevati, creata una volta sola
-        // (una richiesta UAC) e poi avviata con "schtasks /run" senza UAC.
-        match start_helper_via_task(&helper_exe) {
-            TaskStart::Started | TaskStart::Declined => return,
-            TaskStart::Failed => {} // ripiego: avvio diretto come amministratore (UAC)
-        }
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let exe_w = to_wide(&helper_exe.to_string_lossy());
-            let args_w = to_wide(&args);
-            let dir_w = to_wide(&work_dir.to_string_lossy());
-            let _ = ShellExecuteW(
-                None,
-                w!("runas"),
-                PCWSTR(exe_w.as_ptr()),
-                PCWSTR(args_w.as_ptr()),
-                PCWSTR(dir_w.as_ptr()),
-                SW_HIDE,
-            );
-        }
-    }
-
-    pub fn read(&self) -> Option<f32> {
-        let mut g = self.inner.lock_ok();
-        if !g.enabled {
-            return None;
-        }
-        if g.last_poll.elapsed() < Duration::from_millis(950) && g.last_val.is_some() {
-            return g.last_val;
-        }
-        if !Self::ensure_started(&mut g) {
-            return None;
-        }
-        if let Some(mut s) = g.stream.take() {
-            if s.write_all(b"temp\n").is_ok() {
-                let mut reader = BufReader::new(s);
-                let mut line = String::new();
-                if reader.read_line(&mut line).is_ok() {
-                    g.last_poll = Instant::now();
-                    let trimmed = line.trim();
-                    g.last_val = if trimmed.is_empty() || trimmed == "null" {
-                        None
-                    } else {
-                        trimmed.parse::<f32>().ok().map(|v| (v * 10.0).round() / 10.0)
-                    };
-                    g.stream = Some(reader.into_inner());
-                    return g.last_val;
-                }
-            }
-        }
-        g.last_val
-    }
-}
-
-// ------------------------------- Attivita' pianificata per l'helper (niente UAC a ogni avvio)
-
-/// Nome dell'attivita' pianificata che avvia l'helper della temperatura CPU con privilegi elevati
-pub const CPU_TEMP_TASK: &str = "DeskPanel CPU Temp";
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-enum TaskStart {
-    Started,
-    /// L'utente ha rifiutato la richiesta UAC: non insistere fino al prossimo cambio dell'opzione
-    Declined,
-    Failed,
-}
-
-fn schtasks_ok(args: &[&str]) -> bool {
-    Command::new("schtasks.exe")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
-/// XML dell'attivita': nessun trigger (si avvia solo su richiesta), privilegi elevati, nascosta,
-/// senza limite di durata. Il PID dell'agent arriva all'helper tramite pid_file.
-pub fn cpu_temp_task_xml(helper: &Path, pid_file: &Path) -> String {
-    let work_dir = helper.parent().unwrap_or(Path::new("."));
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo>
-    <Description>Desk Panel MP157: temperatura CPU con PawnIO, avviata dall'agent senza richiesta UAC.</Description>
-  </RegistrationInfo>
-  <Principals>
-    <Principal id="Author">
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>HighestAvailable</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <AllowStartOnDemand>true</AllowStartOnDemand>
-    <Enabled>true</Enabled>
-    <Hidden>true</Hidden>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <Priority>7</Priority>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>"{cmd}"</Command>
-      <Arguments>--port {port} --parent-pid-file "{pid}"</Arguments>
-      <WorkingDirectory>{dir}</WorkingDirectory>
-    </Exec>
-  </Actions>
-</Task>
-"#,
-        cmd = xml_escape(&helper.to_string_lossy()),
-        port = PAWNIO_PORT,
-        pid = xml_escape(&pid_file.to_string_lossy()),
-        dir = xml_escape(&work_dir.to_string_lossy()),
-    )
-}
-
-/// schtasks /xml vuole il file in UTF-16 con BOM
-fn write_utf16_file(path: &Path, text: &str) -> std::io::Result<()> {
-    let mut bytes = vec![0xFF, 0xFE];
-    for u in text.encode_utf16() {
-        bytes.extend_from_slice(&u.to_le_bytes());
-    }
-    std::fs::write(path, bytes)
-}
-
-/// Cartella protetta (scrivibile solo dagli amministratori) in cui gira l'helper avviato
-/// dall'attivita' elevata: se l'attivita' puntasse alla cartella dell'agent, scrivibile
-/// dall'utente, qualsiasi programma potrebbe sostituire l'exe e ottenere i privilegi senza UAC.
-fn protected_helper_dir() -> PathBuf {
-    let base = env::var("ProgramW6432")
-        .or_else(|_| env::var("ProgramFiles"))
-        .unwrap_or_else(|_| "C:\\Program Files".into());
-    PathBuf::from(base).join("DeskPanelMP157").join("cpu-temp-helper")
-}
-
-/// Impronta dell'helper sorgente: se cambia (nuova versione installata) la copia protetta va rifatta
-fn helper_fingerprint(helper_exe: &Path) -> Option<String> {
-    let bytes = std::fs::read(helper_exe).ok()?;
-    Some(format!(
-        "{}|{:016x}",
-        helper_exe.to_string_lossy(),
-        crate::media_meta::hash_bytes(&bytes)
-    ))
-}
-
-fn start_helper_via_task(helper_exe: &Path) -> TaskStart {
-    let dir = config_dir();
-    let pid_file = dir.join("agent.pid");
-    let marker = dir.join("cpu_temp_task.id");
-    if std::fs::write(&pid_file, std::process::id().to_string()).is_err() {
-        return TaskStart::Failed;
-    }
-    let Some(fingerprint) = helper_fingerprint(helper_exe) else {
-        return TaskStart::Failed;
-    };
-    let Some(src_dir) = helper_exe.parent() else {
-        return TaskStart::Failed;
-    };
-    let Some(exe_name) = helper_exe.file_name() else {
-        return TaskStart::Failed;
-    };
-    let dst_dir = protected_helper_dir();
-    let dst_exe = dst_dir.join(exe_name);
-
-    // Attivita' gia' creata per questo stesso helper: basta avviarla
-    let registered = std::fs::read_to_string(&marker).unwrap_or_default();
-    if registered.trim() == fingerprint
-        && dst_exe.is_file()
-        && schtasks_ok(&["/query", "/tn", CPU_TEMP_TASK])
-        && schtasks_ok(&["/run", "/tn", CPU_TEMP_TASK])
-    {
-        return TaskStart::Started;
-    }
-
-    // Da creare (o da rifare dopo un aggiornamento): una sola richiesta UAC per copiare l'helper
-    // nella cartella protetta e registrare l'attivita'
-    let xml_path = dir.join("cpu_temp_task.xml");
-    let done_file = dir.join("cpu_temp_task.done");
-    let _ = std::fs::remove_file(&done_file);
-    if write_utf16_file(&xml_path, &cpu_temp_task_xml(&dst_exe, &pid_file)).is_err() {
-        return TaskStart::Failed;
-    }
-    // cmd /s /c "...": con /s cmd toglie solo le virgolette esterne e lascia intatte le altre.
-    // robocopy restituisce codici da 0 a 7 anche quando va bene: per questo "&" e non "&&".
-    let params = format!(
-        "/s /c \"robocopy \"{src}\" \"{dst}\" /MIR /R:1 /W:1 /NFL /NDL /NJH /NJS /NP >nul & schtasks /create /f /tn \"{task}\" /xml \"{xml}\" >nul & echo ok>\"{done}\"\"",
-        done = done_file.to_string_lossy(),
-        src = src_dir.to_string_lossy(),
-        dst = dst_dir.to_string_lossy(),
-        task = CPU_TEMP_TASK,
-        xml = xml_path.to_string_lossy(),
-    );
-    let rc = unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let params_w = to_wide(&params);
-        ShellExecuteW(
-            None,
-            w!("runas"),
-            w!("cmd.exe"),
-            PCWSTR(params_w.as_ptr()),
-            None,
-            SW_HIDE,
-        )
-    };
-    // ShellExecute: valori <= 32 sono errori; 5 = accesso negato (UAC rifiutata)
-    let code = rc.0 as isize;
-    if code <= 32 {
-        let _ = std::fs::remove_file(&xml_path);
-        return if code == 5 { TaskStart::Declined } else { TaskStart::Failed };
-    }
-    // Il comando gira in un processo a parte (dopo la conferma UAC): si aspetta che finisca
-    for _ in 0..120 {
-        thread::sleep(Duration::from_millis(500));
-        if !done_file.is_file() {
-            continue;
-        }
-        let _ = std::fs::remove_file(&done_file);
-        if dst_exe.is_file() && schtasks_ok(&["/query", "/tn", CPU_TEMP_TASK]) {
-            let _ = std::fs::write(&marker, &fingerprint);
-            let _ = std::fs::remove_file(&xml_path);
-            return if schtasks_ok(&["/run", "/tn", CPU_TEMP_TASK]) {
-                TaskStart::Started
-            } else {
-                TaskStart::Failed
-            };
-        }
-        break;
-    }
-    let _ = std::fs::remove_file(&xml_path);
-    TaskStart::Failed
 }
 
 // ------------------------------- Lettura I/O Disco Windows (tutti i dischi fisici)
@@ -831,7 +451,10 @@ pub struct PublicShortcut {
 pub struct CpuSection {
     pub load: f32,
     pub freq_mhz: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub temp: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power_w: Option<f32>,
     pub cores: Vec<u8>,
 }
 
@@ -968,7 +591,6 @@ impl Sampler {
         media: &MediaWatcher,
         weather: &WeatherWatcher,
         audio: &AudioController,
-        cpu_temp_reader: &PawnIOCpuTempReader,
         ping_watcher: &PingWatcher,
         detail_mode: DetailMode,
         standby: bool,
@@ -1102,7 +724,9 @@ impl Sampler {
             })
             .collect();
 
-        let cur_cpu_temp = cpu_temp_reader.read();
+        let mahm = crate::afterburner::read_live_mahm();
+        let cur_cpu_temp = mahm.and_then(|m| m.temp_c);
+        let cur_cpu_power_w = mahm.and_then(|m| m.power_w);
         let gpu = self.nvml.as_ref().map(|n| n.read());
         let gaming = self.gaming.poll(
             cur_cpu_temp,
@@ -1215,6 +839,7 @@ impl Sampler {
                 load: cpu_load,
                 freq_mhz,
                 temp: cur_cpu_temp,
+                power_w: cur_cpu_power_w,
                 cores,
             },
             ram: RamSection {
@@ -1266,6 +891,7 @@ mod tests {
                 load: 12.0,
                 freq_mhz: Some(3600),
                 temp: Some(48.0),
+                power_w: Some(25.4),
                 cores: vec![10, 14],
             },
             ram: RamSection {
@@ -1298,9 +924,36 @@ mod tests {
         };
         let s = serde_json::to_string(&pkt).expect("serialize metrics packet");
         assert!(s.contains("\"idle_s\":42"));
+        assert!(s.contains("\"temp\":48.0"));
+        assert!(s.contains("\"power_w\":25.4"));
         assert!(!s.contains("cpu_procs"));
         assert!(!s.contains("gpu_procs"));
         assert!(!s.contains("\"notify\""));
+    }
+
+    #[test]
+    fn cpu_section_omits_temp_and_power_when_none() {
+        let sec = CpuSection {
+            load: 15.5,
+            freq_mhz: Some(4100),
+            temp: None,
+            power_w: None,
+            cores: vec![10, 20],
+        };
+        let js = serde_json::to_string(&sec).expect("serialize CpuSection");
+        assert!(!js.contains("\"temp\""));
+        assert!(!js.contains("\"power_w\""));
+
+        let sec_full = CpuSection {
+            load: 15.5,
+            freq_mhz: Some(4100),
+            temp: Some(45.2),
+            power_w: Some(28.6),
+            cores: vec![10, 20],
+        };
+        let js_full = serde_json::to_string(&sec_full).expect("serialize CpuSection with sensors");
+        assert!(js_full.contains("\"temp\":45.2"));
+        assert!(js_full.contains("\"power_w\":28.6"));
     }
 
     #[test]

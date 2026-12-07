@@ -68,21 +68,11 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu
 
-      - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "8.0.x"
-
       - name: Build Win32 Simulator (C11 + LVGL v9.2)
         shell: pwsh
         run: |
           cmake -S firmware -B firmware/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
           cmake --build firmware/build --parallel
-
-      - name: Build Optional PawnIO CPU Helper (.NET 8)
-        shell: pwsh
-        run: |
-          dotnet build "pc-agent/pawnio-helper/cpu_temp_helper.csproj" -c Release --nologo
 
       - name: Build Native Rust Agent & Liquid Glass UI
         shell: pwsh

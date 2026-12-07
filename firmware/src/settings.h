@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DP_FW_VERSION "1.3.0"
+#define DP_FW_VERSION "1.3.1"
 
 typedef enum {
     DP_ACCENT_ICE      = 0,
@@ -41,7 +41,6 @@ typedef struct {
     int  auto_ambient;      /* dp_auto_ambient_t 0..3 */
     int  warn_temp_c;       /* 75, 80, 85 (°C) */
     int  interval_idx;      /* 0=0.5s, 1=1.0s, 2=2.0s */
-    bool cpu_temp_opt;      /* PawnIO ON/OFF */
     int  city_idx;          /* Indice citta' predefinita (0 = Catania) */
     bool flip_180;          /* Ruota di 180° l'orientamento orizzontale sulla MP157 (90° vs 270°) */
     bool user1_mic;         /* false=Muto Master, true=Muto Microfono su tasto USER1 */

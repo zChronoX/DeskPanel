@@ -382,6 +382,21 @@ impl WinSqliteApi {
     }
 }
 
+pub fn sqlite_file_uri(path: &Path) -> String {
+    let slash = path.to_string_lossy().replace('\\', "/");
+    let mut encoded = String::with_capacity(slash.len() + 16);
+    for ch in slash.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            '?' => encoded.push_str("%3F"),
+            '#' => encoded.push_str("%23"),
+            ' ' => encoded.push_str("%20"),
+            _ => encoded.push(ch),
+        }
+    }
+    format!("file:///{}?mode=ro&immutable=0", encoded)
+}
+
 fn wpndatabase_uri() -> Option<CString> {
     let local_app = env::var("LOCALAPPDATA").ok()?;
     let path: PathBuf = PathBuf::from(local_app)
@@ -392,9 +407,7 @@ fn wpndatabase_uri() -> Option<CString> {
     if !path.is_file() {
         return None;
     }
-    let slash = path.to_string_lossy().replace('\\', "/");
-    let uri = format!("file:///{}?mode=ro&immutable=0", slash);
-    CString::new(uri).ok()
+    CString::new(sqlite_file_uri(&path)).ok()
 }
 
 pub struct NotifyWatcher {
@@ -596,5 +609,14 @@ mod tests {
         assert_eq!(friendly_app_name("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"), "WhatsApp");
         assert_eq!(friendly_app_name("MSTeams_8wekyb3d8bbwe!MSTeams"), "Teams");
         assert_eq!(friendly_app_name("Mozilla.Firefox_123!App"), "Firefox");
+    }
+
+    #[test]
+    fn sqlite_file_uri_encodes_special_path_characters() {
+        let p = Path::new(r"C:\Users\Mario Rossi#1\100%Data?test\wpndatabase.db");
+        assert_eq!(
+            sqlite_file_uri(p),
+            "file:///C:/Users/Mario%20Rossi%231/100%25Data%3Ftest/wpndatabase.db?mode=ro&immutable=0"
+        );
     }
 }

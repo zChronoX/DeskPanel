@@ -173,10 +173,6 @@ typedef struct {
     lv_obj_t *set_lbl_intv;
     lv_obj_t *set_btn_intv[3];
     lv_obj_t *set_lbl_intv_opt[3];
-    lv_obj_t *set_lbl_pawnio;
-    lv_obj_t *set_lbl_pawnio_sub;
-    lv_obj_t *set_btn_pawnio;
-    lv_obj_t *set_lbl_pawnio_val;
     lv_obj_t *set_lbl_user1;
     lv_obj_t *set_btn_user1[2];
     lv_obj_t *set_lbl_user1_opt[2];
@@ -616,7 +612,7 @@ static void sync_agent_params(void)
         snprintf(cmd, sizeof(cmd),
                  "{\"cmd\":\"board_state\",\"token\":\"%s\",\"theme\":%d,\"accent\":%d,\"lang\":%d,"
                  "\"brightness\":%d,\"auto_ambient\":%d,\"warn_temp_c\":%d,"
-                 "\"interval_idx\":%d,\"interval\":%.1f,\"cpu_temp\":%s,\"flip_180\":%s,"
+                 "\"interval_idx\":%d,\"interval\":%.1f,\"flip_180\":%s,"
                  "\"user1_mic\":%s,\"night_enabled\":%s,\"night_start_min\":%d,\"night_end_min\":%d,"
                  "\"night_brightness\":%d,\"gaming_auto_open\":%s,\"gaming_full_bright\":%s,"
                  "\"gaming_fps_window\":%d,\"gaming_summary\":%s,"
@@ -627,7 +623,6 @@ static void sync_agent_params(void)
                  cfg->theme_mode, cfg->accent, cfg->lang,
                  cfg->brightness, cfg->auto_ambient, cfg->warn_temp_c,
                  cfg->interval_idx, dp_settings_interval_sec(cfg->interval_idx),
-                 cfg->cpu_temp_opt ? "true" : "false",
                  cfg->flip_180 ? "true" : "false",
                  cfg->user1_mic ? "true" : "false",
                  cfg->night_enabled ? "true" : "false",
@@ -1737,16 +1732,6 @@ static void on_set_intv_cb(lv_event_t *e)
     apply_current_theme();
 }
 
-static void on_set_pawnio_cb(lv_event_t *e)
-{
-    (void)e;
-    dp_settings_t *cfg = dp_settings_get();
-    cfg->cpu_temp_opt = !cfg->cpu_temp_opt;
-    dp_settings_save();
-    sync_agent_params();
-    apply_current_theme();
-}
-
 static void on_set_flip_cb(lv_event_t *e)
 {
     (void)e;
@@ -2533,50 +2518,38 @@ static void build_settings_view(lv_obj_t *parent)
     g_sh.set_btn_intv[1] = make_pill_option(rc, 231, 125, 58, 34, "1.0s", on_set_intv_cb, 1, &g_sh.set_lbl_intv_opt[1]);
     g_sh.set_btn_intv[2] = make_pill_option(rc, 296, 125, 60, 34, "2.0s", on_set_intv_cb, 2, &g_sh.set_lbl_intv_opt[2]);
 
-    g_sh.set_lbl_pawnio = lv_label_create(rc);
-    lv_label_set_text(g_sh.set_lbl_pawnio, dp_tr(STR_SET_PAWNIO));
-    lv_obj_set_style_text_font(g_sh.set_lbl_pawnio, f->reg_13, 0);
-    lv_obj_set_pos(g_sh.set_lbl_pawnio, 20, 170);
-
-    g_sh.set_lbl_pawnio_sub = lv_label_create(rc);
-    lv_label_set_text(g_sh.set_lbl_pawnio_sub, dp_tr(STR_SET_PAWNIO_NOTE));
-    lv_obj_set_style_text_font(g_sh.set_lbl_pawnio_sub, f->reg_12, 0);
-    lv_obj_set_pos(g_sh.set_lbl_pawnio_sub, 20, 189);
-
-    g_sh.set_btn_pawnio = make_pill_option(rc, 274, 169, 82, 34, "OFF", on_set_pawnio_cb, 0, &g_sh.set_lbl_pawnio_val);
-
     g_sh.set_lbl_user1 = lv_label_create(rc);
     lv_label_set_text(g_sh.set_lbl_user1, dp_tr(STR_SET_USER1));
     lv_obj_set_style_text_font(g_sh.set_lbl_user1, f->reg_13, 0);
-    lv_obj_set_pos(g_sh.set_lbl_user1, 20, 220);
+    lv_obj_set_pos(g_sh.set_lbl_user1, 20, 176);
 
-    g_sh.set_btn_user1[0] = make_pill_option(rc, 198, 213, 76, 32, dp_tr(STR_SET_USER1_MASTER),
+    g_sh.set_btn_user1[0] = make_pill_option(rc, 198, 169, 76, 34, dp_tr(STR_SET_USER1_MASTER),
                                              on_set_user1_cb, 0, &g_sh.set_lbl_user1_opt[0]);
-    g_sh.set_btn_user1[1] = make_pill_option(rc, 280, 213, 76, 32, dp_tr(STR_SET_USER1_MIC),
+    g_sh.set_btn_user1[1] = make_pill_option(rc, 280, 169, 76, 34, dp_tr(STR_SET_USER1_MIC),
                                              on_set_user1_cb, 1, &g_sh.set_lbl_user1_opt[1]);
 
     g_sh.set_sys_divider = lv_obj_create(rc);
     lv_obj_remove_style_all(g_sh.set_sys_divider);
-    lv_obj_set_pos(g_sh.set_sys_divider, 20, 256);
+    lv_obj_set_pos(g_sh.set_sys_divider, 20, 222);
     lv_obj_set_size(g_sh.set_sys_divider, 336, 1);
 
     g_sh.set_lbl_diag_hdr = lv_label_create(rc);
     lv_label_set_text(g_sh.set_lbl_diag_hdr, "STATO BOARD · MP157");
-    lv_obj_set_pos(g_sh.set_lbl_diag_hdr, 20, 272);
+    lv_obj_set_pos(g_sh.set_lbl_diag_hdr, 20, 238);
 
-    g_sh.set_btn_flip = make_pill_option(rc, 258, 263, 98, 30, dp_tr(STR_SET_FLIP_180),
+    g_sh.set_btn_flip = make_pill_option(rc, 258, 229, 98, 30, dp_tr(STR_SET_FLIP_180),
                                          on_set_flip_cb, 0, &g_sh.set_lbl_flip);
 
     g_sh.set_lbl_diag1 = lv_label_create(rc);
     lv_label_set_text(g_sh.set_lbl_diag1, "—");
     lv_obj_set_style_text_font(g_sh.set_lbl_diag1, f->reg_12, 0);
-    lv_obj_set_pos(g_sh.set_lbl_diag1, 20, 298);
+    lv_obj_set_pos(g_sh.set_lbl_diag1, 20, 266);
 
     g_sh.set_lbl_diag2 = lv_label_create(rc);
     lv_label_set_text(g_sh.set_lbl_diag2, "—");
     lv_obj_set_style_text_font(g_sh.set_lbl_diag2, f->reg_12, 0);
     lv_obj_set_style_text_line_space(g_sh.set_lbl_diag2, 6, 0);
-    lv_obj_set_pos(g_sh.set_lbl_diag2, 20, 322);
+    lv_obj_set_pos(g_sh.set_lbl_diag2, 20, 292);
 }
 
 static void build_detail_view(lv_obj_t *parent)
@@ -3183,8 +3156,14 @@ static void refresh_detail_view(bool force_chart)
 
         char stats[96];
         snprintf(stats, sizeof(stats), dp_tr(STR_DETAIL_MIN_MAX), min_l, avg_l, max_l);
-        if (m->valid && m->has_cpu_freq && m->cpu_freq_mhz > 0) {
+        bool freq_ok = m->valid && m->has_cpu_freq && m->cpu_freq_mhz > 0;
+        bool pwr_ok  = m->valid && m->has_cpu_power && m->cpu_power_w > 0.0f && m->cpu_power_w <= 500.0f;
+        if (freq_ok && pwr_ok) {
+            snprintf(buf, sizeof(buf), "%d MHz · %.0f W · %s", m->cpu_freq_mhz, m->cpu_power_w, stats);
+        } else if (freq_ok) {
             snprintf(buf, sizeof(buf), "%d MHz · %s", m->cpu_freq_mhz, stats);
+        } else if (pwr_ok) {
+            snprintf(buf, sizeof(buf), "%.0f W · %s", m->cpu_power_w, stats);
         } else {
             snprintf(buf, sizeof(buf), "%s", stats);
         }
@@ -3992,8 +3971,6 @@ static void refresh_settings_theme(const dp_palette_t *p)
     lv_obj_set_style_text_color(g_sh.set_lbl_city_val,   p->acc,  0);
     lv_obj_set_style_text_color(g_sh.set_lbl_warn,       p->ink,  0);
     lv_obj_set_style_text_color(g_sh.set_lbl_intv,       p->ink,  0);
-    lv_obj_set_style_text_color(g_sh.set_lbl_pawnio,     p->ink,  0);
-    lv_obj_set_style_text_color(g_sh.set_lbl_pawnio_sub, p->mute, 0);
     lv_obj_set_style_text_color(g_sh.set_lbl_user1,      p->ink,  0);
     lv_obj_set_style_text_color(g_sh.set_lbl_diag1,      p->ink,  0);
     lv_obj_set_style_text_color(g_sh.set_lbl_diag2,      p->mute, 0);
@@ -4037,8 +4014,6 @@ static void refresh_settings_theme(const dp_palette_t *p)
         style_choice_pill(g_sh.set_btn_intv[i], g_sh.set_lbl_intv_opt[i], cfg->interval_idx == i, p);
     }
 
-    lv_label_set_text(g_sh.set_lbl_pawnio_val, cfg->cpu_temp_opt ? "ON" : "OFF");
-    style_choice_pill(g_sh.set_btn_pawnio, g_sh.set_lbl_pawnio_val, cfg->cpu_temp_opt, p);
     style_choice_pill(g_sh.set_btn_user1[0], g_sh.set_lbl_user1_opt[0], !cfg->user1_mic, p);
     style_choice_pill(g_sh.set_btn_user1[1], g_sh.set_lbl_user1_opt[1], cfg->user1_mic, p);
     style_choice_pill(g_sh.set_btn_flip, g_sh.set_lbl_flip, cfg->flip_180, p);
@@ -4306,8 +4281,6 @@ static void refresh_all_i18n(void)
     lv_label_set_text(g_sh.set_lbl_city_web,     dp_tr(STR_OPEN_PC_CFG));
     lv_label_set_text(g_sh.set_lbl_warn,         dp_tr(STR_SET_WARN_TEMP));
     lv_label_set_text(g_sh.set_lbl_intv,         dp_tr(STR_SET_INTERVAL));
-    lv_label_set_text(g_sh.set_lbl_pawnio,       dp_tr(STR_SET_PAWNIO));
-    lv_label_set_text(g_sh.set_lbl_pawnio_sub,   dp_tr(STR_SET_PAWNIO_NOTE));
     lv_label_set_text(g_sh.set_lbl_user1,        dp_tr(STR_SET_USER1));
     lv_label_set_text(g_sh.set_lbl_user1_opt[0], dp_tr(STR_SET_USER1_MASTER));
     lv_label_set_text(g_sh.set_lbl_user1_opt[1], dp_tr(STR_SET_USER1_MIC));
@@ -4377,8 +4350,10 @@ static void generate_demo_sample(dp_metrics_t *m)
     m->cpu_load          = 24.0f + 12.0f * sinf(t * 0.9f);
     m->cpu_freq_mhz      = 4150;
     m->cpu_temp          = 54.0f + 4.0f * sinf(t * 0.4f);
+    m->cpu_power_w       = 54.0f + 8.0f * sinf(t * 0.6f);
     m->has_cpu_freq      = true;
     m->has_cpu_temp      = true;
+    m->has_cpu_power     = true;
     m->cpu_core_cnt      = 12;
     for (int i = 0; i < 12; i++) {
         float c = 18.0f + 26.0f * (0.5f + 0.5f * sinf(t * (0.7f + 0.12f * (float)i) + (float)i));
@@ -4600,9 +4575,6 @@ static void apply_remote_board_cfg(const dp_board_cfg_cmd_t *c)
     }
     if (c->has_interval_idx) {
         cfg->interval_idx = c->interval_idx;
-    }
-    if (c->has_cpu_temp_opt) {
-        cfg->cpu_temp_opt = c->cpu_temp_opt;
     }
     if (c->has_flip_180 && cfg->flip_180 != c->flip_180) {
         dp_settings_apply_rotation(c->flip_180);

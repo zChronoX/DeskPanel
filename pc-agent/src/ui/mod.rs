@@ -171,6 +171,7 @@ fn make_demo_snapshot(lang: AppLang) -> DaemonSnapshot {
         preview: crate::config::LivePreview {
             cpu_load: 22.0,
             cpu_temp: Some(54.0),
+            cpu_power_w: Some(48.0),
             ram_used_gb: 10.9,
             ram_total_gb: 16.0,
             gpu_name: "RTX 2070".into(),
@@ -564,7 +565,6 @@ impl DesktopPanelApp {
         let _ = ipc_request(&json!({
             "op": "push_board_cfg",
             "board": self.edit_cfg.board,
-            "cpu_temp": self.edit_cfg.cpu_temp,
         }));
     }
 
@@ -790,9 +790,11 @@ impl DesktopPanelApp {
                         .font(font_xlight(28.0))
                         .color(t.ink),
                 );
-                let sub = match pv.cpu_temp {
-                    Some(ct) => format!("{:.0} °C · {}", ct, tr(lang, TextKey::OverviewCpuTempActive)),
-                    None => tr(lang, TextKey::OverviewCpuTempOff).into(),
+                let sub = match (pv.cpu_temp, pv.cpu_power_w) {
+                    (Some(ct), Some(pw)) => format!("{:.0} °C · {:.0} W", ct, pw),
+                    (Some(ct), None) => format!("{:.0} °C", ct),
+                    (None, Some(pw)) => format!("{:.0} W", pw),
+                    (None, None) => tr(lang, TextKey::OverviewCpuTempUnavailable).into(),
                 };
                 ui.label(RichText::new(sub).font(font_light(12.0)).color(t.sub));
                 ui.add_space(8.0);
@@ -2211,14 +2213,35 @@ impl DesktopPanelApp {
                 },
             );
 
+            let has_ab =
+                self.snap.preview.cpu_temp.is_some() || self.snap.preview.cpu_power_w.is_some();
             group_row(
                 ui,
                 t,
-                tr(lang, TextKey::SystemCpuTempTitle),
-                tr(lang, TextKey::SystemCpuTempDesc),
+                tr(lang, TextKey::SystemCpuSensorsTitle),
+                tr(
+                    lang,
+                    if has_ab {
+                        TextKey::SystemCpuSensorsActiveDesc
+                    } else {
+                        TextKey::SystemCpuSensorsOffDesc
+                    },
+                ),
                 false,
                 |ui| {
-                    board_changed |= m3_switch(ui, t, &mut self.edit_cfg.cpu_temp);
+                    status_chip(
+                        ui,
+                        t,
+                        if has_ab { t.ok } else { t.muted },
+                        tr(
+                            lang,
+                            if has_ab {
+                                TextKey::SystemCpuSensorsActiveChip
+                            } else {
+                                TextKey::SystemCpuSensorsOffChip
+                            },
+                        ),
+                    );
                 },
             );
         });

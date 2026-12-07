@@ -10,7 +10,6 @@ use windows::Win32::System::Registry::{
 };
 
 pub const IPC_PORT: u16 = 18765;
-pub const PAWNIO_PORT: u16 = 8767;
 pub const DEFAULT_BOARD_PORT: u16 = 7777;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -163,8 +162,6 @@ pub struct AgentConfig {
     pub city_lon: Option<f64>,
     #[serde(default = "default_interval")]
     pub interval: f64,
-    #[serde(default)]
-    pub cpu_temp: bool,
     #[serde(default = "default_shortcuts")]
     pub shortcuts: Vec<ShortcutItem>,
     #[serde(default = "default_true")]
@@ -237,7 +234,6 @@ impl Default for AgentConfig {
             city_lat: None,
             city_lon: None,
             interval: default_interval(),
-            cpu_temp: false,
             shortcuts: default_shortcuts(),
             auto_check_updates: true,
             auto_update_board: false,
@@ -397,6 +393,22 @@ pub fn save_config(cfg: &AgentConfig) {
     }
 }
 
+/// Rimuove i file residui delle versioni precedenti in %APPDATA%\DeskPanelMP157 (senza privilegi).
+pub fn cleanup_legacy_cpu_temp_files() {
+    let dir = config_dir();
+    for name in [
+        "cpu_temp_task.id",
+        "cpu_temp_task.xml",
+        "cpu_temp_task.done",
+        "agent.pid",
+    ] {
+        let p = dir.join(name);
+        if p.exists() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_VAL_NAME: &str = "DeskPanelMP157";
 
@@ -494,6 +506,8 @@ pub struct FwOtaStatus {
 pub struct LivePreview {
     pub cpu_load: f32,
     pub cpu_temp: Option<f32>,
+    #[serde(default)]
+    pub cpu_power_w: Option<f32>,
     pub ram_used_gb: f32,
     pub ram_total_gb: f32,
     pub gpu_name: String,
@@ -548,4 +562,24 @@ pub struct DaemonSnapshot {
     pub app_update: crate::updater::AppUpdateStatus,
     #[serde(default)]
     pub multi_pc: MultiPcStatus,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_v130_config_with_legacy_cpu_temp_field() {
+        let legacy_json = r#"{
+            "auto_discover": true,
+            "board_target": "192.168.1.135:7777",
+            "cpu_temp": true,
+            "interval": 0.5
+        }"#;
+        let mut cfg: AgentConfig =
+            serde_json::from_str(legacy_json).expect("v1.3.0 config with cpu_temp must parse");
+        cfg.normalize();
+        assert_eq!(cfg.board_target, "192.168.1.135:7777");
+        assert!((cfg.interval - 0.5).abs() < 1e-6);
+    }
 }

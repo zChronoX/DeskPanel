@@ -1,7 +1,7 @@
 # Desk Panel MP157 — documento di progetto
 
 > Fonte di verità del progetto: cosa esiste, cosa è stato verificato, come si lavora e cosa resta da fare.
-> **Ultimo aggiornamento: 4 dicembre 2026 (Lotti A–F completati; release `v1.2.0` e `v1.2.1` pubblicate su GitHub, la 1.2.1 con touch e pulsanti su Buildroot e immagine Buildroot senza Wi-Fi).**
+> **Ultimo aggiornamento: 7 dicembre 2026 (`v1.3.0` verificata su hardware; Lotto L / `v1.3.1` completato con lettura CPU da MSI Afterburner e rimozione completa di PawnIO).**
 >
 > **Per riprendere il lavoro in una nuova chat:** leggi le sezioni **0**, **1** e **8** (piano di lavoro), poi il resto quando serve.
 > Ogni affermazione è marcata come **[verificato]** (provato davvero, sulla board o con un test) oppure **[da verificare]**.
@@ -38,7 +38,9 @@
 
 **Buildroot sulla board (4 dicembre):** l'immagine `v1.2.0` è scritta sulla SanDisk 32 GB. **Wi-Fi permanente [verificato sulla board]** dopo la correzione del driver `brcmfmac` (sezione 8, Lotto F): firmware caricato a 4,6 s, `wlan0` su "Powerline 1" con IP `192.168.1.135`. **Da fare:** la prova completa della sezione 10 su Buildroot e le prove hardware dei lotti A–K. Revisione del codice del 4 dicembre: sezione 7.1.
 
-**Lotti G–K (`v1.3.0`, 5–6 dicembre): implementati e verificati su PC/WSL, pronti per la code review e le prove su hardware.** Comprende prima configurazione guidata via USB (CN7) con SSH spento di default (G), `DIRTYFB` a rettangoli su DRM ruotato + script di misura CPU (H), auto-aggiornamento app da GitHub verificato SHA-256 + UI bilingue IT/EN (I), riepilogo partita + notifiche sperimentali in sola lettura spente di default (J), e supporto fino a 2 PC insieme con standby a 2 s (K). Specifica, stati di ogni lotto e checklist unica delle prove reali in `docs/piano-lotti-G-K.md`.
+**Lotti G–K (`v1.3.0`, 5–7 dicembre): rilasciati (`35c5a73`) e verificati su STM32MP157F-DK2 e PC Windows.** Comprende prima configurazione guidata via USB CDC-NCM (`CN7`) con SSH spento di default (G), `DIRTYFB` a rettangoli su DRM ruotato + misure CPU reali (Home 5,1% di un core, 5,6 MB RSS) (H), auto-aggiornamento app da GitHub verificato SHA-256 + UI bilingue IT/EN (I), riepilogo partita + notifiche sperimentali in sola lettura spente di default (J), e supporto fino a 2 PC insieme con standby a 2 s (K). Specifica, stati e risultati delle prove in `docs/piano-lotti-G-K.md`.
+
+**Lotto L (`v1.3.1`, 7 dicembre): completato su PC e WSL.** Temperatura e consumo CPU (`power_w`) letti in sola lettura dalla memoria condivisa `MAHMSharedMemory` di **MSI Afterburner**, rimozione completa del programma di supporto PawnIO (con pulizia dell'eventuale attività pianificata e cartella residua all'aggiornamento/disinstallazione), consumo CPU mostrato sulla board, codifica URI di `wpndatabase.db` e aggiornamento documentazione. Dettagli e checklist prove hardware in `docs/piano-v1.3.1.md`.
 
 ---
 
@@ -74,7 +76,7 @@
 | Nome della board | `stm32mp1-42-83-91` |
 | IP Wi-Fi della board | `192.168.1.135` (DHCP, potrebbe cambiare) — MAC `c4:ac:59:7f:73:a7` |
 | PC fisso | `192.168.1.117` (Powerline/Ethernet) + `192.168.7.176` (rete USB, solo con CN7 collegato) |
-| Porte | Board: TCP + UDP **7777** (dati + discovery). PC: IPC locale **18765**, helper PawnIO **8767** (solo localhost) |
+| Porte | Board: TCP + UDP **7777** (dati + discovery). PC: IPC locale **18765** |
 | SSH | `ssh root@192.168.1.135` (root senza password sullo Starter Package) |
 
 ### 2.4 Software della board (OpenSTLinux, fatti verificati)
@@ -86,27 +88,28 @@
 
 ### 2.5 PC monitorati
 
-- **Fisso**: Windows 11 Pro, Ryzen 5 3600, RTX 2070, 16 GB RAM. Ci si gioca. MSI Afterburner (con RivaTuner) già installato.
+- **Fisso**: Windows 11 Pro, Ryzen 5 3600, RTX 2070, 16 GB RAM. Ci si gioca. MSI Afterburner (con RivaTuner) già installato (fornisce temperatura e consumo CPU via `MAHMSharedMemory` e FPS via `RTSSSharedMemoryV2`).
 - **Portatile**: i5-13500H, RTX 4060 Laptop (secondario).
-- Sul fisso sono installati **PawnIO 2.2.0.0** (DriverStore, avvio a richiesta) e il vecchio **WinRing0 1.2** (non lo usiamo e non lo tocchiamo).
+- Dalla `v1.3.1` non si usa nessun driver proprio lato PC (rimosso il programma di supporto PawnIO/.NET).
 
 ---
 
 ## 3. Architettura software attuale
 
 ```
-PC Windows 11                                         STM32MP157F-DK2 (OpenSTLinux)
+PC Windows 11                                         STM32MP157F-DK2 (Buildroot / OpenSTLinux)
 desk_panel_agent.exe (Rust)                           desk_panel (C11 + LVGL 9.2.2, statico ARM)
- ├─ collectors: CPU/RAM/rete/disco (sysinfo),          ├─ net_rx: server TCP :7777 + risposta UDP discovery
- │  ping, ora locale, discovery UDP, shortcuts         ├─ protocol: parser JSON (robusto, testato con fuzzing)
- ├─ nvml: GPU NVIDIA                                   ├─ ui_shell / ui_home: schermate, dock, swipe, dettaglio CPU/GPU
- ├─ media: sessione multimediale Windows + copertina   ├─ ui_cover: decodifica JPEG copertina (TJpgDec)
- ├─ audio: volume per app (CoreAudio)                  ├─ ui_theme: 6 palette × chiaro/scuro, sfondo pre-sfocato
- ├─ weather: Open-Meteo                                ├─ settings: desk_panel.cfg
- ├─ daemon: invio, comandi dalla board, IPC            ├─ drm_disp: display DRM/KMS + rotazione software
+ ├─ collectors: CPU/RAM/rete/disco (sysinfo),          ├─ net_rx: server TCP :7777 (2 PC) + discovery UDP
+ │  ping, ora locale, discovery UDP, shortcuts         ├─ protocol: parser JSON (robusto, testato)
+ ├─ afterburner: temp/potenza CPU (MAHMSharedMemory)   ├─ pc_select: arbitrato puro multi-PC
+ ├─ nvml: GPU NVIDIA                                   ├─ board_setup: setup Wi-Fi/SSH senza shell
+ ├─ gaming: RTSSSharedMemoryV2 + riepilogo partita     ├─ ui_shell / ui_home: schermate, dock, dettaglio, Gaming
+ ├─ media / audio: GSMTC + copertina / CoreAudio       ├─ ui_cover: decodifica JPEG copertina (TJpgDec)
+ ├─ weather / notifications: Open-Meteo / wpndatabase  ├─ ui_theme: 6 palette × chiaro/scuro/auto
+ ├─ updater: release GitHub verificate SHA-256         ├─ settings: desk_panel.cfg
+ ├─ daemon: invio, OTA, comandi dalla board, IPC       ├─ drm_disp: DRM/KMS + rotazione + clip DIRTYFB
  ├─ tray: icona nella tray, sync Win+L/monitor         └─ main: avvio, touch, pulsanti, backlight
- └─ ui/: finestra impostazioni (egui)
-cpu_temp_helper.exe (.NET 8, LibreHardwareMonitor 0.9.6 + PawnIO), opzionale
+ └─ ui/: finestra impostazioni (egui, IT/EN)
 ```
 
 ### 3.1 Repository (`zChronoX/DeskPanel`)
@@ -118,16 +121,16 @@ firmware/        C11 + LVGL (lib/lvgl = submodule v9.2.2), cmake/toolchain-mp157
                  dist/desk_panel (binario ARM pronto), scripts/ (run_board.sh, setup_wifi.sh,
                  desk-panel.service), src/, tools/gen_assets.py (font + icone)
 installer/       desk_panel.iss (Inno Setup 6 → DeskPanel_Setup.exe)
-pc-agent/        Rust (src/, ui/), pawnio-helper/ (.NET 8), assets/ (icona, font)
+pc-agent/        Rust (src/, ui/), assets/ (icona, font)
 scripts/         build-all.ps1, deploy-board.ps1, run-simulator.ps1
 .github/         workflows/build.yml (build ARM + Windows, release automatica sui tag v*)
 ```
 
 ### 3.2 Protocollo (TCP :7777, una riga JSON per messaggio)
 
-- **PC → board**, ogni 0,5 s (configurabile 0,5 / 1 / 2 s, oppure 2 s senza copertine/RTSS/processi/notifiche quando `standby: true`): `v`, `host`, `ts`, `tz_off`, `idle_s` (opzionale, secondi dall'ultimo input Windows), `token`, `cpu` (load, freq_mhz, temp, cores[]), `ram`, `gpu`, `net` (up/down, ping_ms), `disk`, `battery`, `media` (app, title, artist, playing, pos_s, dur_s, art_id, art_rgb, art_b64 solo al cambio, vol_id, vol), `weather`, `audio[]`, `shortcuts[]`, `gaming`, `gaming_summary` (opzionale, una volta a fine sessione ≥ 60 s con `id`), `notify` (opzionale, `id`, `app`, `title`, `body`, `kind`).
-- **PC → board, comandi:** `set_board_cfg` (impostazioni, inclusi `gaming_summary` e `primary_pc`, accettati da entrambi i PC se collegati in 2), `power_ctl` (standby / buio / risveglio), `fw_begin`/`fw_chunk`/`fw_commit` (OTA con SHA-256 e token obbligatorio); opzionali su Buildroot: `wifi_scan`, `set_wifi` (`ssid`, `psk`), `set_ssh` (`enabled`, `password` solo se `enabled`), accettati solo da `usb0` (con verifica interfaccia locale e subnet peer) oppure con token LAN valido (su OpenSTLinux rispondono `state:"unsupported"`).
-- **Board → PC, comandi:** `board_state` (per-slot: impostazioni + campi multi-PC opzionali `standby`, `pc_count`, `active_pc`, `primary_pc`, `other_pc`, `other_pc_active`, `other_pc_gaming`), `board_diag` (per-slot, con campi opzionali `wifi_ip` e `ssh_enabled`), `media` (play_pause / next / prev, solo al PC attivo), `audio` (volume / muto per canale, solo al PC attivo), `shortcut` (ID dell'azione, solo al PC attivo), `open_web_config` (solo al PC attivo), `detail_open`/`detail_close` (solo al PC attivo), `error` (`code:"max_agents"` se si collega un 3° PC), `wifi_scan_result` (`nets[]`), `wifi_status` (`state`, `ip`/`reason`), `ssh_status` (`state`, `enabled`, `reason`), `fw_status`.
+- **PC → board**, ogni 0,5 s (configurabile 0,5 / 1 / 2 s, oppure 2 s senza copertine/RTSS/processi/notifiche quando `standby: true`): `v`, `host`, `ts`, `tz_off`, `idle_s` (opzionale, secondi dall'ultimo input Windows), `token`, `cpu` (load, freq_mhz, `temp` opzionale, `power_w` opzionale in watt da MSI Afterburner, cores[]), `ram`, `gpu`, `net` (up/down, ping_ms), `disk`, `battery`, `media` (app, title, artist, playing, pos_s, dur_s, art_id, art_rgb, art_b64 solo al cambio, vol_id, vol), `weather`, `audio[]`, `shortcuts[]`, `gaming`, `gaming_summary` (opzionale, una volta a fine sessione ≥ 60 s con `id`), `notify` (opzionale, `id`, `app`, `title`, `body`, `kind`).
+- **PC → board, comandi:** `set_board_cfg` (impostazioni, inclusi `gaming_summary` e `primary_pc`, accettati da entrambi i PC se collegati in 2; da `v1.3.1` non invia più `cpu_temp` e la board lo ignora se arriva da un agent `1.3.0`), `power_ctl` (standby / buio / risveglio), `fw_begin`/`fw_chunk`/`fw_commit` (OTA con SHA-256 e token obbligatorio); opzionali su Buildroot: `wifi_scan`, `set_wifi` (`ssid`, `psk`), `set_ssh` (`enabled`, `password` solo se `enabled`), accettati solo da `usb0` (con verifica interfaccia locale e subnet peer) oppure con token LAN valido (su OpenSTLinux rispondono `state:"unsupported"`).
+- **Board → PC, comandi:** `board_state` (per-slot: impostazioni + campi multi-PC opzionali `standby`, `pc_count`, `active_pc`, `primary_pc`, `other_pc`, `other_pc_active`, `other_pc_gaming`; da `v1.3.1` non emette `cpu_temp` e l'agent `1.3.1` lo ignora se arriva da una board `1.3.0`), `board_diag` (per-slot, con campi opzionali `wifi_ip` e `ssh_enabled`), `media` (play_pause / next / prev, solo al PC attivo), `audio` (volume / muto per canale, solo al PC attivo), `shortcut` (ID dell'azione, solo al PC attivo), `open_web_config` (solo al PC attivo), `detail_open`/`detail_close` (solo al PC attivo), `error` (`code:"max_agents"` se si collega un 3° PC), `wifi_scan_result` (`nets[]`), `wifi_status` (`state`, `ip`/`reason`), `ssh_status` (`state`, `enabled`, `reason`), `fw_status`.
 - **Multi-PC:** la board accetta fino a 2 connessioni TCP simultanee identificate da `host` (ciascuna con timeout di inattività 8 s); un eventuale 3° agent riceve l'errore `max_agents` e viene chiuso. Un solo agent (anche senza `idle_s`) continua a funzionare come prima.
 - **Discovery:** il PC manda `DESKPANEL_DISCOVER_V1` in UDP broadcast sulla porta 7777; la board risponde con `{"discover":"desk_panel_mp157","host":...,"port":7777,"v":1}`.
 - **Token LAN** opzionale (max 22 caratteri sicuri): se impostato, la board scarta i messaggi senza token.
@@ -140,7 +143,7 @@ scripts/         build-all.ps1, deploy-board.ps1, run-simulator.ps1
 
 ### 3.4 Build
 
-- **Windows** (`.\scripts\build-all.ps1`): simulatore Win32, helper PawnIO, agent Rust (`cargo build --release --manifest-path pc-agent\Cargo.toml`), installer.
+- **Windows** (`.\scripts\build-all.ps1`): simulatore Win32, agent Rust (`cargo build --release --manifest-path pc-agent\Cargo.toml`), installer.
 - **ARM** (`build-all.ps1 -BuildArm`, in WSL Ubuntu 24.04): `arm-linux-gnueabihf-gcc` 13.3, statico, `-mcpu=cortex-a7 -mfpu=neon-vfpv4 -mfloat-abi=hard`. Risultato: `firmware/dist/desk_panel`.
 - **CI**: `.github/workflows/build.yml` compila tutto e pubblica la release quando si spinge un tag `v*`.
 
@@ -172,7 +175,7 @@ VS Code con l'estensione Serial Monitor (PuTTY non è installato): porta COM12, 
 ### 4.3 Wi-Fi permanente e prima configurazione guidata via USB (`CN7`)
 
 **Via app Windows (procedura guidata, consigliata su Buildroot `v1.3.0+`):**
-1. Collega l'alimentazione su `CN6` e il cavo USB-C dati su `CN7`: Buildroot avvia la rete USB RNDIS (`usb0` su `192.168.7.1`, PC `192.168.7.2`) e l'agent trova la board anche senza Wi-Fi configurato.
+1. Collega l'alimentazione su `CN6` e il cavo USB-C dati su `CN7`: Buildroot avvia la rete USB CDC-NCM (`usb0` su `192.168.7.1`, DHCP `192.168.7.100–199` senza gateway/DNS) e l'agent trova la board anche senza Wi-Fi configurato.
 2. Quando la board collegata via USB non ha ancora un `wifi_ip`, l'app apre automaticamente la **procedura guidata in 5 passi** (sempre riapribile da *Board → Configura la board*):
    - scansione e selezione rete Wi-Fi 2,4 GHz (`wifi_scan` / `set_wifi` validati ed eseguiti senza shell);
    - generazione/salvataggio del **codice di sicurezza LAN**;
@@ -576,11 +579,21 @@ Specifica completa, stati per singolo lotto, istantanee `git write-tree` e **che
 - **J** riepilogo partita (`gaming_summary` per sessioni `>= 60 s`) e notifiche Windows in sola lettura (dopo prova tecnica J2 su Build `26300.10075`: scelta opzione B su `wpndatabase.db` via `winsqlite3.dll`, zero privilegi admin, marcata *sperimentale* e **spenta di default**);
 - **K** due PC insieme con arbitrato puro (`pc_select`), standby leggero a `2 s`, cambio manuale da Home (`2 PC`), scelta *PC principale* in *Board* e rifiuto del terzo collegamento (`max_agents`).
 
+### Lotto L (`v1.3.1`, 7 dicembre — completato su PC/WSL, pronto per code review e prove hardware)
+
+Specifica completa, stati per singola parte (L1–L3), istantanee `git write-tree` e checklist delle prove in **`docs/piano-v1.3.1.md`**:
+- **L1:** lettura di `CPU temperature` e `CPU power` in sola lettura dalla memoria condivisa `MAHMSharedMemory` di MSI Afterburner (`afterburner.rs`), rimozione completa del supporto PawnIO e pulizia automatica nell'installer dell'eventuale attività/cartella precedente;
+- **L2:** campo facoltativo `cpu.power_w` su protocollo e board (Home e Dettaglio CPU), rimozione della riga PawnIO dalle impostazioni board;
+- **L3:** codifica URI di `wpndatabase.db` in `notifications.rs`, aggiornamento documentazione e versione `1.3.1`.
+
 Esclusi: firma a pagamento dell'installer, configurazione via Bluetooth (sostituita dalla rete USB su CN7).
 
 ## 9. To Do / To Test (idee non ancora approvate per l'implementazione)
 
-- **Verifica hardware `v1.3.0` su board reale e due PC**: esecuzione completa della checklist finale in `docs/piano-lotti-G-K.md` (flash Buildroot pubblica, wizard USB, misure `perf-bench.sh` pre/post Lotto H, auto-update reale da tag di prova, riepilogo partita, notifiche sperimentali, fisso + portatile in Lotto K).
+- **Verifica hardware `v1.3.1` su board reale e PC Windows:** esecuzione completa della checklist finale in `docs/piano-v1.3.1.md` (lettura temperatura e consumo CPU da MSI Afterburner, aggiornamento silenzioso in-app `1.3.0` → `1.3.1` con eventuale pulizia di `DeskPanel CPU Temp`, notifiche) e prove multi-PC rimaste dalla `v1.3.0`.
+- **Conferma del primo codice sullo schermo della board** (*"Accettare il codice da PC-X?"*), al posto della fiducia al primo uso via rete.
+- **Codice di sicurezza non in chiaro** sulla LAN (challenge-response HMAC).
+- **HWiNFO** come seconda sorgente per temperatura e consumo CPU, per chi non usa MSI Afterburner.
 - **Cambio dispositivo di uscita audio (cuffie / casse)**: Windows non ha un'API ufficiale documentata, servirebbe un'interfaccia COM non documentata.
 - **Collegamento solo USB permanente (CN7)** come alternativa al Wi-Fi (oggi `usb0` funziona già per la configurazione iniziale e come ripiego).
 - **Cortex-M4**: LED di stato, pulsanti, ventola PWM.

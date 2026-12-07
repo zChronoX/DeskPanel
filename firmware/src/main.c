@@ -506,6 +506,12 @@ int main(int argc, char **argv)
         save_snapshot_bmp(path);
 
         dp_ui_shell_set_theme(DP_THEME_DARK);
+        dp_ui_shell_show_screen(DP_SCREEN_HOME);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_home_dark.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_DARK);
         dp_ui_shell_show_screen(DP_SCREEN_MUSIC);
         lv_refr_now(NULL);
         snprintf(path, sizeof(path), "%s/p4_music_cover_dark.bmp", dump_dir);

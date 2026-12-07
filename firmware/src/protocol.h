@@ -93,8 +93,10 @@ typedef struct {
     float cpu_load;
     int cpu_freq_mhz;
     float cpu_temp;
+    float cpu_power_w;
     bool has_cpu_freq;
     bool has_cpu_temp;
+    bool has_cpu_power;
     int cpu_core_cnt;
     uint8_t cpu_cores[DP_CPU_MAX_CORES];
 
@@ -216,8 +218,6 @@ typedef struct {
     int  warn_temp_c;
     bool has_interval_idx;
     int  interval_idx;
-    bool has_cpu_temp_opt;
-    bool cpu_temp_opt;
     bool has_flip_180;
     bool flip_180;
     bool has_user1_mic;
@@ -257,5 +257,8 @@ bool dp_parse_metrics_json(const char *line, dp_metrics_t *out);
 const char *dp_json_escape(char *dst, size_t cap, const char *src);
 bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out);
 bool dp_gaming_summary_should_show(int last_shown_id, const dp_gaming_summary_t *sum, bool enabled);
+void dp_format_cpu_footer(char *buf, size_t cap,
+                          bool has_freq, int freq_mhz,
+                          bool has_power, float power_w);
 
 #endif /* DP_PROTOCOL_H */

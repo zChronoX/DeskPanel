@@ -117,6 +117,17 @@ if(NOT CMAKE_CROSSCOMPILING)
     )
     target_compile_options(test_pc_select PRIVATE -Wall -Wextra -Werror -O2)
 
+    add_executable(test_protocol_cpu
+        tests/test_protocol_cpu.c
+        src/protocol.c
+    )
+    target_include_directories(test_protocol_cpu PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/lib/lvgl
+    )
+    target_compile_options(test_protocol_cpu PRIVATE -Wall -Wextra -Werror -O2)
+
     add_executable(test_net_multi_pc
         tests/test_net_multi_pc.c
         src/net_rx.c

@@ -41,8 +41,6 @@ static const char *const k_strings[STR_COUNT][2] = {
     [STR_SET_CITY]             = {"Città meteo",              "Weather city"},
     [STR_SET_WARN_TEMP]        = {"Allerta temp.",            "Temp alert"},
     [STR_SET_INTERVAL]         = {"Campionamento",            "Update rate"},
-    [STR_SET_PAWNIO]           = {"Temp. CPU (PawnIO)",       "CPU Temp (PawnIO)"},
-    [STR_SET_PAWNIO_NOTE]      = {"OFF per anti-cheat",       "OFF for anti-cheat"},
     [STR_SET_FLIP_180]         = {"Ruota 180°",               "Flip 180°"},
 
     [STR_ACC_ICE]              = {"Ghiaccio",                 "Ice Blue"},

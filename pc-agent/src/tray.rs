@@ -83,7 +83,6 @@ const WM_TRAYICON: u32 = WM_USER + 42;
 
 const IDM_OPEN_SETTINGS: usize = 1001;
 const IDM_DISCOVER_WIFI: usize = 1002;
-const IDM_TOGGLE_PAWNIO: usize = 1003;
 const IDM_TOGGLE_AUTOSTART: usize = 1004;
 const IDM_LAUNCH_SIM: usize = 1005;
 const IDM_UPDATE_AVAILABLE: usize = 1006;
@@ -220,9 +219,9 @@ unsafe fn show_context_menu(hwnd: HWND, sh: &Arc<DaemonShared>) {
 
     let conn = sh.connected.load(Ordering::Relaxed);
     let tgt = sh.active_target.lock_ok().clone();
-    let (cpu_t, dark_board, lang_cfg) = {
+    let (dark_board, lang_cfg) = {
         let g = sh.cfg.lock_ok();
-        (g.cpu_temp, g.board.theme == 1, g.app_lang)
+        (g.board.theme == 1, g.app_lang)
     };
     let lang = resolve_app_lang(lang_cfg);
 
@@ -273,14 +272,6 @@ unsafe fn show_context_menu(hwnd: HWND, sh: &Arc<DaemonShared>) {
     );
 
     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-
-    let pawn_w = to_wide(tr(lang, TextKey::TrayPawnIo));
-    let _ = AppendMenuW(
-        hmenu,
-        MF_STRING | if cpu_t { MF_CHECKED } else { MF_UNCHECKED },
-        IDM_TOGGLE_PAWNIO,
-        PCWSTR(pawn_w.as_ptr()),
-    );
 
     let autostart = is_autostart_enabled();
     let auto_w = to_wide(tr(lang, TextKey::TrayAutostart));
@@ -396,18 +387,7 @@ unsafe extern "system" fn tray_wnd_proc(
                         save_config(&cfg);
                         let _ = ipc_request(&json!({
                             "op": "push_board_cfg",
-                            "board": cfg.board,
-                            "cpu_temp": cfg.cpu_temp
-                        }));
-                    }
-                    IDM_TOGGLE_PAWNIO => {
-                        let mut cfg = sh.cfg.lock_ok().clone();
-                        cfg.cpu_temp = !cfg.cpu_temp;
-                        save_config(&cfg);
-                        let _ = ipc_request(&json!({
-                            "op": "push_board_cfg",
-                            "board": cfg.board,
-                            "cpu_temp": cfg.cpu_temp
+                            "board": cfg.board
                         }));
                     }
                     IDM_TOGGLE_AUTOSTART => {

@@ -11,12 +11,12 @@ use crate::updater::{
 };
 use crate::supervise::{spawn_supervised, LockExt};
 use crate::collectors::{
-    discover_boards_on_lan, execute_shortcut, DetailMode, PawnIOCpuTempReader, PingWatcher, Sampler,
+    discover_boards_on_lan, execute_shortcut, DetailMode, PingWatcher, Sampler,
 };
 use crate::config::{
-    is_autostart_enabled, load_config, save_config, set_autostart_enabled, AgentConfig,
-    BoardDiag, BoardSettings, DaemonSnapshot, DiscoveredBoard, FwOtaStatus, LivePreview,
-    MultiPcStatus, DEFAULT_BOARD_PORT, IPC_PORT,
+    cleanup_legacy_cpu_temp_files, is_autostart_enabled, load_config, save_config,
+    set_autostart_enabled, AgentConfig, BoardDiag, BoardSettings, DaemonSnapshot, DiscoveredBoard,
+    FwOtaStatus, LivePreview, MultiPcStatus, DEFAULT_BOARD_PORT, IPC_PORT,
 };
 use crate::fw_ota::{find_bundled_firmware, sha256_hex};
 use crate::media::MediaWatcher;
@@ -246,7 +246,6 @@ fn interval_from_idx(idx: i32) -> f64 {
 
 fn format_board_cfg_cmd(
     b: &BoardSettings,
-    cpu_temp: bool,
     token: &str,
     prev_token: Option<&str>,
 ) -> String {
@@ -261,7 +260,6 @@ fn format_board_cfg_cmd(
         "auto_ambient": b.auto_ambient,
         "warn_temp_c": b.warn_temp_c,
         "interval_idx": b.interval_idx,
-        "cpu_temp": cpu_temp,
         "flip_180": b.flip_180,
         "user1_mic": b.user1_mic,
         "night_enabled": b.night_enabled,
@@ -292,6 +290,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
     }
     let ipc_listener = ipc_listener?;
 
+    cleanup_legacy_cpu_temp_files();
     let initial_cfg = load_config();
     let shared = DaemonShared::new(initial_cfg.clone());
 
@@ -299,8 +298,6 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
     let weather = Arc::new(WeatherWatcher::new(initial_cfg.weather_location()));
     let audio = Arc::new(AudioController::new());
     let ping = Arc::new(PingWatcher::new());
-    let cpu_temp = Arc::new(PawnIOCpuTempReader::new());
-    cpu_temp.set_enabled(initial_cfg.cpu_temp);
 
     // 1. Thread IPC locale (127.0.0.1:18765) per dialogare con la finestra nativa Settings
     {
@@ -308,7 +305,6 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
         let wx = Arc::clone(&weather);
         let aud = Arc::clone(&audio);
         let med = Arc::clone(&media);
-        let ctemp = Arc::clone(&cpu_temp);
 
         spawn_supervised("ipc", move || {
             for incoming in ipc_listener.incoming() {
@@ -317,7 +313,6 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                 let wx2 = Arc::clone(&wx);
                 let aud2 = Arc::clone(&aud);
                 let med2 = Arc::clone(&med);
-                let ct2 = Arc::clone(&ctemp);
 
                 thread::spawn(move || {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
@@ -571,7 +566,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                             if let Some(new_cfg_val) = req.get("cfg") {
                                 if let Ok(mut new_cfg) = serde_json::from_value::<AgentConfig>(new_cfg_val.clone()) {
                                     new_cfg.normalize();
-                                    let (target_changed, token_changed, prev_tok, wx_loc, cpu_t) = {
+                                    let (target_changed, token_changed, prev_tok, wx_loc) = {
                                         let mut cur = sh2.cfg.lock_ok();
                                         let t_ch = cur.board_target != new_cfg.board_target
                                             || cur.auto_discover != new_cfg.auto_discover;
@@ -590,10 +585,9 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                                         }
                                         *cur = new_cfg.clone();
                                         save_config(&cur);
-                                        (t_ch, tok_ch, p_tok, cur.weather_location(), cur.cpu_temp)
+                                        (t_ch, tok_ch, p_tok, cur.weather_location())
                                     };
                                     wx2.set_location(wx_loc);
-                                    ct2.set_enabled(cpu_t);
                                     if token_changed {
                                         *sh2.pending_prev_token.lock_ok() = Some(prev_tok);
                                         sh2.pending_board_push.store(true, Ordering::Relaxed);
@@ -623,10 +617,6 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                                     cur.board = b_cfg;
                                     cur.normalize();
                                     cur.interval = interval_from_idx(cur.board.interval_idx);
-                                    if let Some(ct) = req.get("cpu_temp").and_then(|v| v.as_bool()) {
-                                        cur.cpu_temp = ct;
-                                        ct2.set_enabled(ct);
-                                    }
                                     save_config(&cur);
                                     sh2.pending_board_push.store(true, Ordering::Relaxed);
                                 }
@@ -720,7 +710,6 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                     &media,
                     &weather,
                     &audio,
-                    &cpu_temp,
                     &ping,
                     detail_mode,
                     is_standby,
@@ -731,6 +720,7 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                     let mut pv = sh.preview.lock_ok();
                     pv.cpu_load = pkt.cpu.load;
                     pv.cpu_temp = pkt.cpu.temp;
+                    pv.cpu_power_w = pkt.cpu.power_w;
                     pv.ram_used_gb = pkt.ram.used_gb;
                     pv.ram_total_gb = pkt.ram.total_gb;
                     if let Some(ref g) = pkt.gpu {
@@ -814,7 +804,6 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                         let prev_tok = sh.pending_prev_token.lock_ok().take();
                         let mut cmd_line = format_board_cfg_cmd(
                             &cur.board,
-                            cur.cpu_temp,
                             &cur.lan_token,
                             prev_tok.as_deref(),
                         );
@@ -924,7 +913,6 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                             &media,
                             &audio,
                             &weather,
-                            &cpu_temp,
                         );
                     }
 
@@ -949,7 +937,6 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                                                 &media,
                                                 &audio,
                                                 &weather,
-                                                &cpu_temp,
                                             );
                                         }
                                     }
@@ -1013,8 +1000,6 @@ pub fn start_daemon_threads(open_ui_on_start: bool) -> Option<Arc<DaemonShared>>
                     thread::sleep(rem.min(Duration::from_millis(40)));
                 }
             }
-
-            cpu_temp.close();
         });
     }
 
@@ -1076,7 +1061,6 @@ fn drain_rx_during_ota(
     media: &MediaWatcher,
     audio: &AudioController,
     weather: &WeatherWatcher,
-    cpu_temp: &PawnIOCpuTempReader,
 ) {
     let mut tmp = [0u8; 1024];
     let _ = s.set_nonblocking(true);
@@ -1089,7 +1073,7 @@ fn drain_rx_during_ota(
                     let raw_line: Vec<u8> = rx_buf.drain(..=pos).collect();
                     let txt = String::from_utf8_lossy(&raw_line);
                     if let Ok(cmd) = serde_json::from_str::<serde_json::Value>(txt.trim()) {
-                        handle_board_cmd(&cmd, sh, media, audio, weather, cpu_temp);
+                        handle_board_cmd(&cmd, sh, media, audio, weather);
                     }
                 }
             }
@@ -1106,7 +1090,6 @@ fn stream_firmware_ota(
     media: &MediaWatcher,
     audio: &AudioController,
     weather: &WeatherWatcher,
-    cpu_temp: &PawnIOCpuTempReader,
 ) -> bool {
     let lang = resolve_app_lang(sh.cfg.lock_ok().app_lang);
     if token.trim().is_empty() {
@@ -1189,7 +1172,7 @@ fn stream_firmware_ota(
             pct,
             message: format!("{} ({}%)...", tr(lang, TextKey::DaemonSendingPctFmt), pct),
         };
-        drain_rx_during_ota(s, sh, rx_buf, media, audio, weather, cpu_temp);
+        drain_rx_during_ota(s, sh, rx_buf, media, audio, weather);
         if sh.fw_ota.lock_ok().state == "error" {
             let _ = s.set_nonblocking(true);
             return true;
@@ -1215,7 +1198,7 @@ fn stream_firmware_ota(
     }
     for _ in 0..30 {
         thread::sleep(Duration::from_millis(100));
-        drain_rx_during_ota(s, sh, rx_buf, media, audio, weather, cpu_temp);
+        drain_rx_during_ota(s, sh, rx_buf, media, audio, weather);
         let st = sh.fw_ota.lock_ok().state.clone();
         if st == "done" || st == "error" {
             break;
@@ -1231,7 +1214,6 @@ fn handle_board_cmd(
     media: &MediaWatcher,
     audio: &AudioController,
     weather: &WeatherWatcher,
-    cpu_temp: &PawnIOCpuTempReader,
 ) {
     let ctype = cmd.get("cmd").and_then(|v| v.as_str()).unwrap_or("");
     let is_status_reply = matches!(
@@ -1391,21 +1373,11 @@ fn handle_board_cmd(
             }
         }
         "set_agent" => {
-            let mut new_ct = None;
-            {
-                let mut g = sh.cfg.lock_ok();
-                if let Some(intv) = cmd.get("interval").and_then(|v| v.as_f64()) {
-                    g.interval = intv.clamp(0.2, 5.0);
-                }
-                if let Some(ct) = cmd.get("cpu_temp").and_then(|v| v.as_bool()) {
-                    g.cpu_temp = ct;
-                    new_ct = Some(ct);
-                }
-                save_config(&g);
+            let mut g = sh.cfg.lock_ok();
+            if let Some(intv) = cmd.get("interval").and_then(|v| v.as_f64()) {
+                g.interval = intv.clamp(0.2, 5.0);
             }
-            if let Some(ct) = new_ct {
-                cpu_temp.set_enabled(ct);
-            }
+            save_config(&g);
         }
         "error" => {
             let code = cmd.get("code").and_then(|v| v.as_str()).unwrap_or("");
@@ -1430,41 +1402,29 @@ fn handle_board_cmd(
             }
             // Aggiorna la copia locale dello stato della board (se non stiamo per sovrascriverla da PC)
             if !sh.pending_board_push.load(Ordering::Relaxed) {
-                let mut new_ct = None;
-                {
-                    let mut g = sh.cfg.lock_ok();
-                    if let Some(v) = cmd.get("theme").and_then(|v| v.as_i64()) { g.board.theme = v as i32; }
-                    if let Some(v) = cmd.get("accent").and_then(|v| v.as_i64()) { g.board.accent = v as i32; }
-                    if let Some(v) = cmd.get("lang").and_then(|v| v.as_i64()) { g.board.lang = v as i32; }
-                    if let Some(v) = cmd.get("brightness").and_then(|v| v.as_i64()) { g.board.brightness = v as i32; }
-                    if let Some(v) = cmd.get("auto_ambient").and_then(|v| v.as_i64()) { g.board.auto_ambient = v as i32; }
-                    if let Some(v) = cmd.get("warn_temp_c").and_then(|v| v.as_i64()) { g.board.warn_temp_c = v as i32; }
-                    if let Some(v) = cmd.get("interval_idx").and_then(|v| v.as_i64()) { g.board.interval_idx = v as i32; }
-                    if let Some(v) = cmd.get("flip_180").and_then(|v| v.as_bool()) { g.board.flip_180 = v; }
-                    if let Some(v) = cmd.get("user1_mic").and_then(|v| v.as_bool()) { g.board.user1_mic = v; }
-                    if let Some(v) = cmd.get("night_enabled").and_then(|v| v.as_bool()) { g.board.night_enabled = v; }
-                    if let Some(v) = cmd.get("night_start_min").and_then(|v| v.as_i64()) { g.board.night_start_min = v as i32; }
-                    if let Some(v) = cmd.get("night_end_min").and_then(|v| v.as_i64()) { g.board.night_end_min = v as i32; }
-                    if let Some(v) = cmd.get("night_brightness").and_then(|v| v.as_i64()) { g.board.night_brightness = v as i32; }
-                    if let Some(v) = cmd.get("gaming_auto_open").and_then(|v| v.as_bool()) { g.board.gaming_auto_open = v; }
-                    if let Some(v) = cmd.get("gaming_full_bright").and_then(|v| v.as_bool()) { g.board.gaming_full_bright = v; }
-                    if let Some(v) = cmd.get("gaming_fps_window").and_then(|v| v.as_i64()) { g.board.gaming_fps_window = v as i32; }
-                    if let Some(v) = cmd.get("gaming_summary").and_then(|v| v.as_bool()) { g.board.gaming_summary = v; }
-                    g.normalize();
-                    if let Some(intv) = cmd.get("interval").and_then(|v| v.as_f64()) {
-                        g.interval = intv.clamp(0.2, 5.0);
-                    }
-                    if let Some(ct) = cmd.get("cpu_temp").and_then(|v| v.as_bool()) {
-                        if g.cpu_temp != ct {
-                            g.cpu_temp = ct;
-                            new_ct = Some(ct);
-                        }
-                    }
-                    save_config(&g);
+                let mut g = sh.cfg.lock_ok();
+                if let Some(v) = cmd.get("theme").and_then(|v| v.as_i64()) { g.board.theme = v as i32; }
+                if let Some(v) = cmd.get("accent").and_then(|v| v.as_i64()) { g.board.accent = v as i32; }
+                if let Some(v) = cmd.get("lang").and_then(|v| v.as_i64()) { g.board.lang = v as i32; }
+                if let Some(v) = cmd.get("brightness").and_then(|v| v.as_i64()) { g.board.brightness = v as i32; }
+                if let Some(v) = cmd.get("auto_ambient").and_then(|v| v.as_i64()) { g.board.auto_ambient = v as i32; }
+                if let Some(v) = cmd.get("warn_temp_c").and_then(|v| v.as_i64()) { g.board.warn_temp_c = v as i32; }
+                if let Some(v) = cmd.get("interval_idx").and_then(|v| v.as_i64()) { g.board.interval_idx = v as i32; }
+                if let Some(v) = cmd.get("flip_180").and_then(|v| v.as_bool()) { g.board.flip_180 = v; }
+                if let Some(v) = cmd.get("user1_mic").and_then(|v| v.as_bool()) { g.board.user1_mic = v; }
+                if let Some(v) = cmd.get("night_enabled").and_then(|v| v.as_bool()) { g.board.night_enabled = v; }
+                if let Some(v) = cmd.get("night_start_min").and_then(|v| v.as_i64()) { g.board.night_start_min = v as i32; }
+                if let Some(v) = cmd.get("night_end_min").and_then(|v| v.as_i64()) { g.board.night_end_min = v as i32; }
+                if let Some(v) = cmd.get("night_brightness").and_then(|v| v.as_i64()) { g.board.night_brightness = v as i32; }
+                if let Some(v) = cmd.get("gaming_auto_open").and_then(|v| v.as_bool()) { g.board.gaming_auto_open = v; }
+                if let Some(v) = cmd.get("gaming_full_bright").and_then(|v| v.as_bool()) { g.board.gaming_full_bright = v; }
+                if let Some(v) = cmd.get("gaming_fps_window").and_then(|v| v.as_i64()) { g.board.gaming_fps_window = v as i32; }
+                if let Some(v) = cmd.get("gaming_summary").and_then(|v| v.as_bool()) { g.board.gaming_summary = v; }
+                g.normalize();
+                if let Some(intv) = cmd.get("interval").and_then(|v| v.as_f64()) {
+                    g.interval = intv.clamp(0.2, 5.0);
                 }
-                if let Some(ct) = new_ct {
-                    cpu_temp.set_enabled(ct);
-                }
+                save_config(&g);
             }
         }
         _ => {}

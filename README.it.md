@@ -8,7 +8,7 @@
   <br /><br />
 
   [![CI Build](https://img.shields.io/github/actions/workflow/status/zChronoX/DeskPanel/build.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=Build)](https://github.com/zChronoX/DeskPanel/actions)
-  [![Versione](https://img.shields.io/badge/Versione-v1.3.0-0A6CF0?style=flat-square)](docs/piano-lotti-G-K.md)
+  [![Versione](https://img.shields.io/badge/Versione-v1.3.1-0A6CF0?style=flat-square)](docs/piano-v1.3.1.md)
   [![Hardware](https://img.shields.io/badge/Target-STM32MP157F--DK2-0A6CF0?style=flat-square&logo=stmicroelectronics&logoColor=white)](https://www.st.com/en/evaluation-tools/stm32mp157f-dk2.html)
   [![Firmware](https://img.shields.io/badge/Firmware-C11%20%C2%B7%20LVGL%20v9.2-1E293B?style=flat-square&logo=c&logoColor=white)](firmware/)
   [![PC Agent](https://img.shields.io/badge/Windows%20Agent-Rust%20Native-D97714?style=flat-square&logo=rust&logoColor=white)](pc-agent/)
@@ -70,7 +70,7 @@ L'interfaccia adotta un linguaggio visivo **Liquid Glass** progettato specificam
   - **Procedura guidata via USB in 5 passi (`CN7`)**: scansione e collegamento Wi-Fi 2,4 GHz dal PC senza digitare password sulla seriale, generazione CSPRNG del **codice di sicurezza LAN**, attivazione/disattivazione sicura di **SSH (Dropbear, spento di default)** e invio **OTA verificato SHA-256**.
   - **Sicurezza LAN & Zero Shell sulla Board**: le operazioni sensibili (`set_wifi`, `set_ssh`, `fw_ota`) richiedono il token su Wi-Fi/LAN oppure la connessione USB diretta; nessun segreto è presente nelle immagini pubbliche Buildroot.
   - **Sincronizzazione Automatica con Monitor PC & `Win+L`**: allinea lo schermo della board al blocco di Windows o alla sospensione del monitor.
-  - **Compatibilità Anti-Cheat & Attività Pianificata senza UAC ripetuti**: l'helper opzionale *LibreHardwareMonitor + PawnIO* è **spento di default**; alla prima attivazione crea una sola volta tramite UAC l'attività pianificata protetta `DeskPanel CPU Temp`.
+  - **Temperatura e Consumo CPU in Sola Lettura (MSI Afterburner)**: legge `CPU temperature` e `CPU power` dalla memoria condivisa `MAHMSharedMemory` di MSI Afterburner (sola lettura, nessun driver proprietario, nessuna richiesta UAC, sicuro con gli anti-cheat). Richiede MSI Afterburner aperto con entrambi i sensori attivi nella scheda *Monitoraggio*.
 
 ---
 
@@ -82,7 +82,7 @@ flowchart LR
         NVML["NVIDIA NVML\n(nvml.dll)"] --> AGENT
         GSMTC["WinRT GSMTC\n(Spotify / YouTube + Cover)"] --> AGENT
         CA["CoreAudio COM\n(Mixer per-app)"] --> AGENT
-        PAWN["PawnIO Helper\n(Opzionale ON/OFF)"] -.-> AGENT
+        AB["MSI Afterburner\n(MAHMSharedMemory, Sola lettura)"] -.-> AGENT
         AGENT["Rust Background Agent\n(System Tray + IPC + Updater)"] <--> UI["Liquid Glass UI\n(8 Pagine IT/EN)"]
     end
 
@@ -116,8 +116,7 @@ flowchart LR
 │   └── desk_panel.iss          # Script Inno Setup 6 multilingua (IT/EN) per DeskPanel_Setup.exe
 ├── pc-agent/                   # Servizio nativo Windows & Pannello Desktop Liquid Glass in Rust
 │   ├── assets/                 # Icona .ico multi-risoluzione e font Google Sans Flex TTF
-│   ├── pawnio-helper/          # Micro-helper opzionale .NET 8 per temperatura CPU (PawnIO)
-│   └── src/                    # Moduli Rust (daemon, i18n, updater, gaming/RTSS, fw_ota, nvml, media, audio, weather, ui/)
+│   └── src/                    # Moduli Rust (daemon, afterburner, i18n, updater, gaming/RTSS, fw_ota, nvml, media, audio, weather, ui/)
 └── scripts/                    # Script PowerShell di build, misura CPU, simulazione e deploy
 ```
 
@@ -128,8 +127,8 @@ flowchart LR
 | Connettore / Switch | Funzione | Utilizzo sulla scrivania |
 | :--- | :--- | :--- |
 | **`CN6` (`PWR_IN` USB-C)** | Alimentazione `5 V / 3 A` (cavo USB-C ↔ USB-C) | **Collegato** (unico cavo necessario in Wi-Fi) |
-| **`CN7` (`USB_OTG` USB-C)** | Flash microSD via DFU e prima configurazione guidata USB RNDIS (`192.168.7.1`) | **Collegato al primo setup** tramite wizard nell'app; poi opzionale |
-| **`CN11` (`ST-LINK` micro-USB)** | Console seriale Linux (`115200 8N1`) | Scollegato (debug avanzato) |
+| **`CN7` (`USB_OTG` USB-C)** | Flash microSD via DFU e prima configurazione guidata USB CDC-NCM (`192.168.7.1`) | **Collegato al primo setup** tramite wizard nell'app; poi opzionale |
+| **`CN11` (`ST-LINK` micro-USB)** | Console seriale Linux (`115200 8N1`) | Scollegato (debug avanzato; sull'immagine pubblica Buildroot `root` non ha una password utilizzabile finché non la imposti con la procedura guidata al passo SSH, quindi dalla seriale non si entra per scelta) |
 | **`SW1` (`BOOT0` / `BOOT2`)** | `ON / ON` (`1 / 1`) = Boot normale da microSD<br>`OFF / OFF` (`0 / 0`) = Forced USB Boot (flash DFU) | Impostato su **`ON / ON`** |
 
 ---
@@ -153,7 +152,7 @@ Puoi scegliere tra due sistemi operativi compatibili sulla microSD personale (la
 
 #### Opzione A — Immagine Buildroot minimale *(Consigliata: avvio rapido, zero loghi ST, SSH spento di default)*
 1. Imposta gli switch `SW1` sul retro su `OFF / OFF`, collega `CN6` (alimentazione) e `CN7` (dati al PC) e flasha `buildroot\dist\flashlayout\flash.tsv` *(Binaries path = `...\buildroot\dist\flashlayout`)* con **STM32CubeProgrammer** (o genera da zero in WSL con `.\scripts\build-buildroot.ps1`).
-2. Riporta `SW1` su `ON / ON` e riavvia mantenendo collegato il cavo `CN7` al PC: Windows rileva la rete USB della board (`192.168.7.1`) e l'app apre la **procedura guidata in 5 passi** per configurare Wi-Fi, codice di sicurezza LAN e stato di SSH senza dover usare la console seriale.
+2. Riporta `SW1` su `ON / ON` e riavvia mantenendo collegato il cavo `CN7` al PC: Windows rileva la rete USB CDC-NCM della board (`192.168.7.1`) e l'app apre la **procedura guidata in 5 passi** per configurare Wi-Fi, codice di sicurezza LAN e stato di SSH senza dover usare la console seriale. Nota: sull'immagine pubblica `root` non ha una password utilizzabile finché non viene impostata nel passo SSH (login seriale disabilitato per sicurezza), e spegnere SSH dalla pagina *Sistema* ferma Dropbear lasciando impostata la password di `root`.
 
 #### Opzione B — OpenSTLinux Starter Package ST
 1. **Scrittura OpenSTLinux sulla microSD** (procedura dettagliata in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md)), poi riporta `SW1` su `ON / ON`.
@@ -170,7 +169,7 @@ Puoi scegliere tra due sistemi operativi compatibili sulla microSD personale (la
 ### Prerequisiti su Windows 11
 - **MinGW-w64 (GCC + WinRes)**, **CMake** e **Ninja**
 - **Rust (`stable-x86_64-pc-windows-gnu`)**
-- **.NET 8 SDK** *(per l'helper opzionale PawnIO)* e **Inno Setup 6** *(per creare `DeskPanel_Setup.exe`)*
+- **Inno Setup 6** *(per creare `DeskPanel_Setup.exe`)*
 - *(Opzionale per ricompilare il binario ARM Linux o l'immagine Buildroot)*: **WSL2 (`Ubuntu 24.04`)** con `gcc-arm-linux-gnueabihf`, `cmake` e `ninja-build`
 
 ### Clone e Build Completa
@@ -179,7 +178,7 @@ Puoi scegliere tra due sistemi operativi compatibili sulla microSD personale (la
 git clone --recurse-submodules https://github.com/zChronoX/DeskPanel.git
 cd DeskPanel
 
-# Compila Simulatore Win32, Helper PawnIO, Agent Rust e Installer DeskPanel_Setup.exe
+# Compila Simulatore Win32, Agent Rust e Installer DeskPanel_Setup.exe
 # (aggiungi -BuildArm per ricompilare anche firmware/dist/desk_panel via WSL)
 .\scripts\build-all.ps1 -BuildArm
 ```

@@ -40,7 +40,6 @@ static void set_defaults(void)
     g_cfg.auto_ambient       = DP_AUTO_AMB_NEVER;
     g_cfg.warn_temp_c        = 80;
     g_cfg.interval_idx       = 0;
-    g_cfg.cpu_temp_opt       = false;
     g_cfg.city_idx           = 0;
     g_cfg.flip_180           = false;
     g_cfg.user1_mic          = false;
@@ -85,7 +84,6 @@ void dp_settings_init(void)
         else if (strcmp(k, "auto_ambient") == 0 && val >= 0 && val <= 3) g_cfg.auto_ambient = val;
         else if (strcmp(k, "warn_temp_c") == 0 && (val == 75 || val == 80 || val == 85)) g_cfg.warn_temp_c = val;
         else if (strcmp(k, "interval_idx") == 0 && val >= 0 && val <= 2) g_cfg.interval_idx = val;
-        else if (strcmp(k, "cpu_temp_opt") == 0) g_cfg.cpu_temp_opt = (val != 0);
         else if (strcmp(k, "city_idx") == 0 && val >= 0 && val < DP_CITY_PRESET_COUNT) g_cfg.city_idx = val;
         else if (strcmp(k, "flip_180") == 0) g_cfg.flip_180 = (val != 0);
         else if (strcmp(k, "user1_mic") == 0) g_cfg.user1_mic = (val != 0);
@@ -124,7 +122,6 @@ void dp_settings_save(void)
     fprintf(fp, "auto_ambient=%d\n", g_cfg.auto_ambient);
     fprintf(fp, "warn_temp_c=%d\n", g_cfg.warn_temp_c);
     fprintf(fp, "interval_idx=%d\n", g_cfg.interval_idx);
-    fprintf(fp, "cpu_temp_opt=%d\n", g_cfg.cpu_temp_opt ? 1 : 0);
     fprintf(fp, "city_idx=%d\n", g_cfg.city_idx);
     fprintf(fp, "flip_180=%d\n", g_cfg.flip_180 ? 1 : 0);
     fprintf(fp, "user1_mic=%d\n", g_cfg.user1_mic ? 1 : 0);

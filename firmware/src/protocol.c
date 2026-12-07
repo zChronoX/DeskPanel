@@ -1,6 +1,7 @@
 #include "protocol.h"
 #include "ui_cover.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -321,6 +322,11 @@ bool dp_parse_metrics_json(const char *line, dp_metrics_t *out)
         m.has_cpu_freq = read_int_field(s0, s1, "freq_mhz", &m.cpu_freq_mhz) ||
                          read_int_field(s0, s1, "clk_mhz", &m.cpu_freq_mhz);
         m.has_cpu_temp = read_float_field(s0, s1, "temp", &m.cpu_temp);
+        float cpu_pw = 0.0f;
+        if (read_float_field(s0, s1, "power_w", &cpu_pw) && cpu_pw > 0.0f && cpu_pw <= 500.0f) {
+            m.cpu_power_w   = cpu_pw;
+            m.has_cpu_power = true;
+        }
 
         int raw_cores[DP_CPU_MAX_CORES];
         int nc = read_int_array(s0, s1, "cores", raw_cores, DP_CPU_MAX_CORES);
@@ -662,10 +668,6 @@ bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out)
         c.has_interval_idx = true;
         c.interval_idx = v;
     }
-    if (read_bool_field(start, end, "cpu_temp", &b)) {
-        c.has_cpu_temp_opt = true;
-        c.cpu_temp_opt = b;
-    }
     if (read_bool_field(start, end, "flip_180", &b)) {
         c.has_flip_180 = true;
         c.flip_180 = b;
@@ -759,4 +761,24 @@ bool dp_gaming_summary_should_show(int last_shown_id, const dp_gaming_summary_t 
         return false;
     }
     return true;
+}
+
+void dp_format_cpu_footer(char *buf, size_t cap,
+                          bool has_freq, int freq_mhz,
+                          bool has_power, float power_w)
+{
+    if (!buf || cap == 0) {
+        return;
+    }
+    bool freq_ok = has_freq && freq_mhz > 0;
+    bool pwr_ok  = has_power && power_w > 0.0f && power_w <= 500.0f;
+    if (freq_ok && pwr_ok) {
+        snprintf(buf, cap, "%d MHz \xC2\xB7 %.0f W", freq_mhz, power_w);
+    } else if (freq_ok) {
+        snprintf(buf, cap, "%d MHz", freq_mhz);
+    } else if (pwr_ok) {
+        snprintf(buf, cap, "%.0f W", power_w);
+    } else {
+        snprintf(buf, cap, "\xE2\x80\x94 MHz");
+    }
 }

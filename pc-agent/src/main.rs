@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod afterburner;
 mod audio;
 mod board_setup;
 mod collectors;
@@ -69,7 +70,6 @@ fn main() {
         let weather = weather::WeatherWatcher::new(cfg.weather_location());
         let audio = audio::AudioController::new();
         let ping = collectors::PingWatcher::new();
-        let cpu_temp = collectors::PawnIOCpuTempReader::new();
         let mut sampler = collectors::Sampler::new();
         thread::sleep(Duration::from_millis(900));
         let pkt = sampler.sample(
@@ -77,7 +77,6 @@ fn main() {
             &media,
             &weather,
             &audio,
-            &cpu_temp,
             &ping,
             collectors::DetailMode::None,
             false,

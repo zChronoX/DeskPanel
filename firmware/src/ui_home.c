@@ -1069,11 +1069,9 @@ void dp_ui_home_update_metrics(const dp_metrics_t *m, bool connected, bool demo_
         style_arc_120(g_home.arc_cpu, p, cpu_warm);
     }
 
-    if (m->has_cpu_freq && m->cpu_freq_mhz > 0) {
-        snprintf(buf, sizeof(buf), "%d MHz", m->cpu_freq_mhz);
-    } else {
-        snprintf(buf, sizeof(buf), "— MHz");
-    }
+    dp_format_cpu_footer(buf, sizeof(buf),
+                         m->has_cpu_freq, m->cpu_freq_mhz,
+                         m->has_cpu_power, m->cpu_power_w);
     set_label_if_diff(g_home.lbl_cpu_foot, buf);
 
     /* GPU */
