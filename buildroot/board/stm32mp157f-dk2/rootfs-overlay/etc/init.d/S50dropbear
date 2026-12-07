@@ -1,0 +1,67 @@
+#!/bin/sh
+# Avvia Dropbear SSH solo se l'utente lo ha abilitato (/etc/desk_panel/ssh_enabled).
+# Nell'immagine pubblica il flag e' assente e la password di root e' bloccata.
+
+SSH_FLAG="/etc/desk_panel/ssh_enabled"
+DROPBEAR_ARGS=""
+[ -r /etc/default/dropbear ] && . /etc/default/dropbear
+
+# Sicurezza: rimuove comunque un eventuale -B (login con password vuota)
+DROPBEAR_CLEAN_ARGS=""
+for a in $DROPBEAR_ARGS; do
+    [ "$a" = "-B" ] && continue
+    DROPBEAR_CLEAN_ARGS="$DROPBEAR_CLEAN_ARGS $a"
+done
+
+start() {
+    if [ ! -f "$SSH_FLAG" ]; then
+        echo "Dropbear SSH disattivato (flag $SSH_FLAG assente)."
+        return 0
+    fi
+
+    if [ -L /etc/dropbear ] && [ "$(readlink /etc/dropbear)" = "/var/run/dropbear" ]; then
+        if rm -f /etc/dropbear >/dev/null 2>&1; then
+            mkdir -p /etc/dropbear
+        else
+            mkdir -p /var/run/dropbear
+        fi
+    else
+        mkdir -p /etc/dropbear
+    fi
+
+    printf "Starting dropbear sshd: "
+    umask 077
+    start-stop-daemon -S -q -p /var/run/dropbear.pid \
+        --exec /usr/sbin/dropbear -- -R $DROPBEAR_CLEAN_ARGS
+    if [ $? -eq 0 ]; then
+        echo "OK"
+    else
+        echo "FAIL"
+        return 1
+    fi
+}
+
+stop() {
+    printf "Stopping dropbear sshd: "
+    start-stop-daemon -K -q -p /var/run/dropbear.pid 2>/dev/null || true
+    rm -f /var/run/dropbear.pid
+    echo "OK"
+}
+
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart|reload) stop; sleep 1; start ;;
+    status)
+        if [ -f "$SSH_FLAG" ] && [ -f /var/run/dropbear.pid ] && kill -0 "$(cat /var/run/dropbear.pid 2>/dev/null)" 2>/dev/null; then
+            echo "dropbear attivo"
+            exit 0
+        fi
+        echo "dropbear fermo"
+        exit 3
+        ;;
+    *)
+        echo "Uso: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac

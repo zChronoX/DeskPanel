@@ -16,8 +16,11 @@ add_subdirectory(lib/lvgl)
 set(APP_SOURCES
     src/main.c
     src/drm_disp.c
+    src/perf_diag.c
     src/fw_ota.c
+    src/board_setup.c
     src/protocol.c
+    src/pc_select.c
     src/net_rx.c
     src/settings.c
     src/ui_i18n.c
@@ -56,5 +59,82 @@ else()
         pkg_check_modules(DRM REQUIRED libdrm)
         target_include_directories(lvgl PUBLIC ${DRM_INCLUDE_DIRS})
         target_link_libraries(desk_panel PRIVATE ${DRM_LIBRARIES})
+    endif()
+endif()
+
+if(NOT CMAKE_CROSSCOMPILING)
+    add_executable(test_board_setup
+        tests/test_board_setup.c
+        src/board_setup.c
+        src/protocol.c
+    )
+    target_include_directories(test_board_setup PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/lib/lvgl
+    )
+    target_compile_options(test_board_setup PRIVATE -Wall -Wextra -Werror -O2)
+    if(NOT WIN32)
+        target_link_libraries(test_board_setup PRIVATE Threads::Threads m)
+    endif()
+
+    add_executable(test_drm_clip
+        tests/test_drm_clip.c
+    )
+    target_include_directories(test_drm_clip PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_options(test_drm_clip PRIVATE -Wall -Wextra -Werror -O2)
+
+    add_executable(test_gaming_summary
+        tests/test_gaming_summary.c
+        src/protocol.c
+    )
+    target_include_directories(test_gaming_summary PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/lib/lvgl
+    )
+    target_compile_options(test_gaming_summary PRIVATE -Wall -Wextra -Werror -O2)
+
+    add_executable(test_notify
+        tests/test_notify.c
+        src/protocol.c
+    )
+    target_include_directories(test_notify PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/lib/lvgl
+    )
+    target_compile_options(test_notify PRIVATE -Wall -Wextra -Werror -O2)
+
+    add_executable(test_pc_select
+        tests/test_pc_select.c
+        src/pc_select.c
+    )
+    target_include_directories(test_pc_select PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_compile_options(test_pc_select PRIVATE -Wall -Wextra -Werror -O2)
+
+    add_executable(test_net_multi_pc
+        tests/test_net_multi_pc.c
+        src/net_rx.c
+        src/pc_select.c
+        src/protocol.c
+        src/fw_ota.c
+        src/board_setup.c
+        src/settings.c
+    )
+    target_include_directories(test_net_multi_pc PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/lib/lvgl
+    )
+    target_compile_options(test_net_multi_pc PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -O2)
+    if(WIN32)
+        target_link_libraries(test_net_multi_pc PRIVATE ws2_32)
+    else()
+        target_link_libraries(test_net_multi_pc PRIVATE Threads::Threads m)
     endif()
 endif()

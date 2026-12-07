@@ -52,6 +52,7 @@ fn link_rank(kind: &str) -> u8 {
 }
 
 /// Etichetta leggibile del collegamento
+#[allow(dead_code)]
 pub fn link_label(kind: &str) -> &'static str {
     match kind {
         "usb" => "USB",
@@ -109,6 +110,7 @@ pub fn group_boards(raw: &[(String, u16, String)], my_host: &str) -> Vec<Discove
 
 /// Collegamento in uso, dal nome dell'interfaccia che la board riporta in `board_diag`
 /// (`wlan0`, `eth0`, `usb0`); se manca, dall'indirizzo IP.
+#[allow(dead_code)]
 pub fn active_link_label(iface: &str, ip: &str) -> &'static str {
     if iface.starts_with("usb") || (iface.is_empty() && link_kind(ip) == "usb") {
         "USB"

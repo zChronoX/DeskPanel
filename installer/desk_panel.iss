@@ -1,7 +1,7 @@
 ; Inno Setup 6 Script — Desk Panel MP157 (Rust Background Agent + Native Settings)
 
 #define MyAppName "Desk Panel MP157"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "Giovanni — STM32MP157 Project"
 #define MyAppExeName "desk_panel_agent.exe"
 
@@ -23,12 +23,24 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=force
+ShowLanguageDialog=auto
 
 [Languages]
 Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+italian.AutostartDesc=Avvia automaticamente {#MyAppName} in background all'accesso di Windows
+english.AutostartDesc=Start {#MyAppName} automatically in background at Windows sign-in
+italian.AutostartGroup=Avvio automatico:
+english.AutostartGroup=Startup:
+italian.UninstallApp=Disinstalla {#MyAppName}
+english.UninstallApp=Uninstall {#MyAppName}
+italian.LaunchAfterInstall=Avvia {#MyAppName} e apri le Impostazioni
+english.LaunchAfterInstall=Launch {#MyAppName} and open Settings
 
 [Tasks]
-Name: "autostart"; Description: "Avvia automaticamente {#MyAppName} in background all'accesso di Windows"; GroupDescription: "Avvio automatico:"
+Name: "autostart"; Description: "{cm:AutostartDesc}"; GroupDescription: "{cm:AutostartGroup}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -41,14 +53,15 @@ Source: "..\assets\fonts\GoogleSansFlex\OFL.txt"; DestDir: "{app}\licenses"; Des
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\Disinstalla {#MyAppName}"; Filename: "{uninstallexe}"
+Name: "{group}\{cm:UninstallApp}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "DeskPanelMP157"; ValueData: """{app}\{#MyAppExeName}"" --autostart"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Avvia {#MyAppName} e apri le Impostazioni"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchAfterInstall}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--autostart"; Flags: nowait skipifnotsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM {#MyAppExeName}"; Flags: runhidden; RunOnceId: "StopDeskPanelAgent"

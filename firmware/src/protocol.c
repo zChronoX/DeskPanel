@@ -150,6 +150,24 @@ static bool read_int_field(const char *start, const char *end, const char *key, 
     return true;
 }
 
+static bool read_i64_field(const char *start, const char *end, const char *key, int64_t *out)
+{
+    const char *v = find_key_value(start, end, key);
+    if (!v || v >= end) {
+        return false;
+    }
+    if ((end - v) >= 4 && memcmp(v, "null", 4) == 0) {
+        return false;
+    }
+    char *endptr = NULL;
+    long long val = strtoll(v, &endptr, 10);
+    if (endptr == v) {
+        return false;
+    }
+    *out = (int64_t)val;
+    return true;
+}
+
 static bool read_bool_field(const char *start, const char *end, const char *key, bool *out)
 {
     const char *v = find_key_value(start, end, key);
@@ -286,6 +304,13 @@ bool dp_parse_metrics_json(const char *line, dp_metrics_t *out)
     read_string_field(start, end, "host", m.host, sizeof(m.host));
     read_double_field(start, end, "ts", &m.ts);
     m.has_tz_off = read_int_field(start, end, "tz_off", &m.tz_off);
+    {
+        int idle_val = 0;
+        if (read_int_field(start, end, "idle_s", &idle_val) && idle_val >= 0) {
+            m.has_idle_s = true;
+            m.idle_s     = (uint32_t)idle_val;
+        }
+    }
     read_string_field(start, end, "token", m.token, sizeof(m.token));
 
     const char *s0 = NULL;
@@ -472,6 +497,57 @@ bool dp_parse_metrics_json(const char *line, dp_metrics_t *out)
         read_int_field(s0, s1, "fps_win", &m.gaming.fps_win);
     }
 
+    if (extract_subobject(start, end, "gaming_summary", &s0, &s1)) {
+        dp_gaming_summary_t gs;
+        memset(&gs, 0, sizeof(gs));
+        int gid = 0, gdur = 0;
+        if (read_int_field(s0, s1, "id", &gid) && gid > 0 &&
+            read_int_field(s0, s1, "duration_s", &gdur) && gdur >= 60) {
+            gs.valid      = true;
+            gs.id         = gid;
+            gs.duration_s = gdur;
+            read_string_field(s0, s1, "name", gs.name, sizeof(gs.name));
+            read_bool_field(s0, s1, "rtss", &gs.rtss);
+            read_int_field(s0, s1, "fps_avg", &gs.fps_avg);
+            read_int_field(s0, s1, "fps_low1", &gs.fps_low1);
+            float ft_avg = 0.0f;
+            if (read_float_field(s0, s1, "frametime_avg_ms", &ft_avg) && ft_avg > 0.0f) {
+                gs.ft_avg_tenths = (int)(ft_avg * 10.0f + 0.5f);
+            }
+            if (read_float_field(s0, s1, "cpu_temp_max", &gs.cpu_temp_max)) {
+                gs.has_cpu_temp_max = true;
+            }
+            if (read_float_field(s0, s1, "gpu_temp_max", &gs.gpu_temp_max)) {
+                gs.has_gpu_temp_max = true;
+            }
+            if (read_int_field(s0, s1, "gpu_load_avg", &gs.gpu_load_avg)) {
+                gs.has_gpu_load_avg = true;
+            }
+            m.gaming_summary = gs;
+        }
+    }
+
+    if (extract_subobject(start, end, "notify", &s0, &s1)) {
+        dp_notify_t nt;
+        memset(&nt, 0, sizeof(nt));
+        int64_t nid = 0;
+        if (read_i64_field(s0, s1, "id", &nid) && nid > 0 &&
+            read_string_field(s0, s1, "app", nt.app, sizeof(nt.app)) &&
+            nt.app[0] != '\0') {
+            nt.valid = true;
+            nt.id = nid;
+            read_string_field(s0, s1, "title", nt.title, sizeof(nt.title));
+            read_string_field(s0, s1, "body", nt.body, sizeof(nt.body));
+            char kind_s[16] = {0};
+            if (read_string_field(s0, s1, "kind", kind_s, sizeof(kind_s))) {
+                if (strcmp(kind_s, "call") == 0) nt.kind = 2;
+                else if (strcmp(kind_s, "message") == 0) nt.kind = 1;
+                else nt.kind = 0;
+            }
+            m.notify = nt;
+        }
+    }
+
     if (extract_subarray(start, end, "cpu_procs", &s0, &s1)) {
         const char *cur = s0 + 1;
         const char *o0 = NULL, *o1 = NULL;
@@ -530,6 +606,9 @@ bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out)
     read_string_field(start, end, "prev_token", c.prev_token, sizeof(c.prev_token));
     if (read_string_field(start, end, "lan_token", c.lan_token, sizeof(c.lan_token))) {
         c.has_lan_token = true;
+    }
+    if (find_key_value(start, end, "primary_pc") != NULL) {
+        c.has_primary_pc = read_string_field(start, end, "primary_pc", c.primary_pc, sizeof(c.primary_pc));
     }
 
     char pmode[24];
@@ -623,6 +702,10 @@ bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out)
         c.has_gaming_fps_window = true;
         c.gaming_fps_window = v;
     }
+    if (read_bool_field(start, end, "gaming_summary", &b)) {
+        c.has_gaming_summary = true;
+        c.gaming_summary = b;
+    }
 
     *out = c;
     return true;
@@ -662,4 +745,18 @@ const char *dp_json_escape(char *dst, size_t cap, const char *src)
     }
     dst[o] = '\0';
     return dst;
+}
+
+bool dp_gaming_summary_should_show(int last_shown_id, const dp_gaming_summary_t *sum, bool enabled)
+{
+    if (!enabled || !sum || !sum->valid) {
+        return false;
+    }
+    if (sum->id <= 0 || sum->duration_s < 60) {
+        return false;
+    }
+    if (sum->id == last_shown_id) {
+        return false;
+    }
+    return true;
 }

@@ -7,6 +7,8 @@
 #include "assets/icons_data.h"
 #include "fw_ota.h"
 #include "net_rx.h"
+#include "notify_queue.h"
+#include "pc_select.h"
 #include "settings.h"
 #include "ui_cover.h"
 #include "ui_home.h"
@@ -262,6 +264,39 @@ typedef struct {
     lv_obj_t          *osd_pill;
     lv_obj_t          *osd_lbl;
     uint32_t           osd_hide_ms;
+
+    /* Riepilogo fine partita (J1): card flottante 10s */
+    lv_obj_t           *gsum_card;
+    lv_obj_t           *gsum_eyebrow;
+    lv_obj_t           *gsum_tap_hint;
+    lv_obj_t           *gsum_title;
+    lv_obj_t           *gsum_dur;
+    lv_obj_t           *gsum_div1;
+    lv_obj_t           *gsum_k_hdr[3];
+    lv_obj_t           *gsum_k_val[3];
+    lv_obj_t           *gsum_div2;
+    lv_obj_t           *gsum_b_hdr[3];
+    lv_obj_t           *gsum_b_val[3];
+    uint32_t            gsum_hide_ms;
+    int                 last_summary_id;
+    char                last_summary_host[48];
+    dp_gaming_summary_t cur_summary;
+
+    /* Notifiche Windows in sola lettura (J3): banner alto 6s, coda max 3 */
+    lv_obj_t           *ntf_card;
+    lv_obj_t           *ntf_badge;
+    lv_obj_t           *ntf_icon;
+    lv_obj_t           *ntf_app;
+    lv_obj_t           *ntf_queue_lbl;
+    lv_obj_t           *ntf_title;
+    lv_obj_t           *ntf_body;
+    lv_obj_t           *ntf_mute_btn;
+    lv_obj_t           *ntf_mute_lbl;
+    uint32_t            ntf_hide_ms;
+    bool                ntf_visible;
+    dp_notify_t         ntf_active;
+    dp_notify_queue_t   notify_q;
+
     bool               screen_blackout;
     bool               local_master_muted;
     bool               local_mic_muted;
@@ -274,8 +309,13 @@ typedef struct {
     bool           auto_entered_gaming;
     bool           prev_gaming_active;
     bool           demo_mode;
+    bool           demo_two_pc;
     dp_metrics_t   last_metrics;
     bool           connected;
+    dp_net_multi_state_t multi_state;
+    int            prev_multi_count;
+    char           prev_slot_hosts[DP_MAX_AGENTS][48];
+    bool           prev_slot_gaming[DP_MAX_AGENTS];
     uint32_t       start_tick_ms;
     uint32_t       last_diag_tx_ms;
 
@@ -285,6 +325,33 @@ typedef struct {
     int            clock_sync_tz_off;
     uint32_t       clock_sync_tick_ms;
     bool           rtc_kernel_set;
+
+    /* Cache stati per evitare invalidazioni ridondanti LVGL */
+    int             last_dim_hidden;
+    int             last_dim_clickable;
+    int             last_dim_opa;
+    int             last_music_cov_mode;
+    const void     *last_music_cov_src;
+    uint32_t        last_music_acc_u32;
+    bool            last_music_acc_valid;
+    dp_theme_mode_t last_music_theme;
+    int             last_wx_icon_tint;
+    int8_t          last_wx_hr_tint[DP_WEATHER_MAX_HOURS];
+    int8_t          last_wx_day_tint[DP_WEATHER_MAX_DAYS];
+    int32_t         last_wx_day_bx[DP_WEATHER_MAX_DAYS];
+    int32_t         last_wx_day_bw[DP_WEATHER_MAX_DAYS];
+    uint32_t        last_det_chart_ms;
+    int             last_det_nthr;
+    int             last_det_temp_style;
+    int8_t          last_det_thr_hot[DP_UI_MAX_THREADS];
+    int8_t          last_det_proc_mute;
+    uint32_t        last_gam_chart_ms;
+    int             last_gam_max_ft;
+    int             last_gam_gpu_tstyle;
+    int             last_gam_cpu_tstyle;
+    int             last_gam_gpu_bstyle;
+    int             last_gam_cpu_bstyle;
+    uint32_t        last_diag_ui_ms;
 } shell_ctx_t;
 
 static shell_ctx_t g_sh;
@@ -315,13 +382,15 @@ static void update_live_views(const dp_metrics_t *m);
 static void refresh_diagnostics_labels(void);
 static void refresh_music_vol_style(const dp_palette_t *p);
 static void refresh_audio_channel_style(int idx, const dp_palette_t *p);
-static void refresh_detail_view(void);
-static void refresh_gaming_view(void);
+static void refresh_detail_view(bool force_chart);
+static void refresh_gaming_view(bool force_chart);
 static void update_effective_brightness(void);
 static void show_osd_toast(const char *msg);
+static void hide_gaming_summary(void);
+static void dismiss_notify_banner(bool advance_queue);
 static void format_mmss(int secs, char *buf, size_t cap);
 
-/* Helper che evita di marcare dirty i label quando il testo non e' cambiato (risparmio CPU) */
+/* Helper che evitano di marcare dirty i widget quando valore/testo/flag non cambia */
 static void set_label_if_diff(lv_obj_t *lbl, const char *txt)
 {
     if (!lbl || !txt) {
@@ -330,6 +399,82 @@ static void set_label_if_diff(lv_obj_t *lbl, const char *txt)
     if (strcmp(lv_label_get_text(lbl), txt) != 0) {
         lv_label_set_text(lbl, txt);
     }
+}
+
+static void set_img_if_diff(lv_obj_t *img, const void *src)
+{
+    if (!img || !src) {
+        return;
+    }
+    if (lv_image_get_src(img) != src) {
+        lv_image_set_src(img, src);
+    }
+}
+
+static void set_slider_if_diff(lv_obj_t *sl, int32_t val)
+{
+    if (!sl) {
+        return;
+    }
+    if (lv_slider_get_value(sl) != val) {
+        lv_slider_set_value(sl, val, LV_ANIM_OFF);
+    }
+}
+
+static void set_bar_if_diff(lv_obj_t *bar, int32_t val)
+{
+    if (!bar) {
+        return;
+    }
+    if (lv_bar_get_value(bar) != val) {
+        lv_bar_set_value(bar, val, LV_ANIM_OFF);
+    }
+}
+
+static void set_flag_if_diff(lv_obj_t *obj, lv_obj_flag_t flag, bool enable)
+{
+    if (!obj) {
+        return;
+    }
+    bool has = lv_obj_has_flag(obj, flag);
+    if (enable && !has) {
+        lv_obj_add_flag(obj, flag);
+    } else if (!enable && has) {
+        lv_obj_remove_flag(obj, flag);
+    }
+}
+
+static uint32_t color_to_u32(lv_color_t c)
+{
+    return ((uint32_t)c.red << 16) | ((uint32_t)c.green << 8) | (uint32_t)c.blue;
+}
+
+static void reset_shell_view_caches(void)
+{
+    g_sh.last_music_cov_mode  = -1;
+    g_sh.last_music_cov_src   = NULL;
+    g_sh.last_music_acc_u32   = 0;
+    g_sh.last_music_acc_valid = false;
+    g_sh.last_wx_icon_tint    = -1;
+    for (int i = 0; i < DP_WEATHER_MAX_HOURS; i++) {
+        g_sh.last_wx_hr_tint[i] = -1;
+    }
+    for (int i = 0; i < DP_WEATHER_MAX_DAYS; i++) {
+        g_sh.last_wx_day_tint[i] = -1;
+        g_sh.last_wx_day_bx[i]   = -1;
+        g_sh.last_wx_day_bw[i]   = -1;
+    }
+    g_sh.last_det_nthr       = -1;
+    g_sh.last_det_temp_style = -1;
+    for (int i = 0; i < DP_UI_MAX_THREADS; i++) {
+        g_sh.last_det_thr_hot[i] = -1;
+    }
+    g_sh.last_det_proc_mute  = -1;
+    g_sh.last_gam_max_ft     = -1;
+    g_sh.last_gam_gpu_tstyle = -1;
+    g_sh.last_gam_cpu_tstyle = -1;
+    g_sh.last_gam_gpu_bstyle = -1;
+    g_sh.last_gam_cpu_bstyle = -1;
 }
 
 static const lv_image_dsc_t *shortcut_icon_for(const char *name, bool active)
@@ -438,31 +583,68 @@ static lv_obj_t *make_pill_option(lv_obj_t *parent, int32_t x, int32_t y, int32_
 
 /* ==================== Invio Comandi TCP verso Agent Rust ==================== */
 
+static bool home_is_live(void)
+{
+    return g_sh.connected || (g_sh.demo_mode && g_sh.demo_two_pc);
+}
+
+static bool home_is_demo(void)
+{
+    return g_sh.demo_mode && !g_sh.connected && !g_sh.demo_two_pc;
+}
+
 static void sync_agent_params(void)
 {
     const dp_settings_t *cfg = dp_settings_get();
-    char tok[64];
-    char cmd[768];
-    snprintf(cmd, sizeof(cmd),
-             "{\"cmd\":\"board_state\",\"token\":\"%s\",\"theme\":%d,\"accent\":%d,\"lang\":%d,"
-             "\"brightness\":%d,\"auto_ambient\":%d,\"warn_temp_c\":%d,"
-             "\"interval_idx\":%d,\"interval\":%.1f,\"cpu_temp\":%s,\"flip_180\":%s,"
-             "\"user1_mic\":%s,\"night_enabled\":%s,\"night_start_min\":%d,\"night_end_min\":%d,"
-             "\"night_brightness\":%d,\"gaming_auto_open\":%s,\"gaming_full_bright\":%s,"
-             "\"gaming_fps_window\":%d}",
-             dp_json_escape(tok, sizeof(tok), cfg->lan_token),
-             cfg->theme_mode, cfg->accent, cfg->lang,
-             cfg->brightness, cfg->auto_ambient, cfg->warn_temp_c,
-             cfg->interval_idx, dp_settings_interval_sec(cfg->interval_idx),
-             cfg->cpu_temp_opt ? "true" : "false",
-             cfg->flip_180 ? "true" : "false",
-             cfg->user1_mic ? "true" : "false",
-             cfg->night_enabled ? "true" : "false",
-             cfg->night_start_min, cfg->night_end_min, cfg->night_brightness,
-             cfg->gaming_auto_open ? "true" : "false",
-             cfg->gaming_full_bright ? "true" : "false",
-             cfg->gaming_fps_window);
-    dp_net_send_cmd(cmd);
+    char tok[64], act_h[96], pri_h[96], oth_h[96];
+    char cmd[1024];
+
+    for (int i = 0; i < DP_MAX_AGENTS; i++) {
+        if (!g_sh.multi_state.slot_connected[i]) {
+            continue;
+        }
+        int other = 1 - i;
+        bool standby = (i != g_sh.multi_state.active_slot);
+        const char *other_pc = g_sh.multi_state.slot_connected[other]
+                                   ? g_sh.multi_state.slot_hosts[other]
+                                   : "";
+        bool other_active = g_sh.multi_state.slot_connected[other] &&
+                            (other == g_sh.multi_state.active_slot);
+        bool other_gaming = g_sh.multi_state.slot_connected[other] &&
+                            g_sh.multi_state.slot_gaming[other];
+
+        snprintf(cmd, sizeof(cmd),
+                 "{\"cmd\":\"board_state\",\"token\":\"%s\",\"theme\":%d,\"accent\":%d,\"lang\":%d,"
+                 "\"brightness\":%d,\"auto_ambient\":%d,\"warn_temp_c\":%d,"
+                 "\"interval_idx\":%d,\"interval\":%.1f,\"cpu_temp\":%s,\"flip_180\":%s,"
+                 "\"user1_mic\":%s,\"night_enabled\":%s,\"night_start_min\":%d,\"night_end_min\":%d,"
+                 "\"night_brightness\":%d,\"gaming_auto_open\":%s,\"gaming_full_bright\":%s,"
+                 "\"gaming_fps_window\":%d,\"gaming_summary\":%s,"
+                 "\"standby\":%s,\"pc_count\":%d,\"active_pc\":\"%s\","
+                 "\"primary_pc\":\"%s\",\"other_pc\":\"%s\","
+                 "\"other_pc_active\":%s,\"other_pc_gaming\":%s}",
+                 dp_json_escape(tok, sizeof(tok), cfg->lan_token),
+                 cfg->theme_mode, cfg->accent, cfg->lang,
+                 cfg->brightness, cfg->auto_ambient, cfg->warn_temp_c,
+                 cfg->interval_idx, dp_settings_interval_sec(cfg->interval_idx),
+                 cfg->cpu_temp_opt ? "true" : "false",
+                 cfg->flip_180 ? "true" : "false",
+                 cfg->user1_mic ? "true" : "false",
+                 cfg->night_enabled ? "true" : "false",
+                 cfg->night_start_min, cfg->night_end_min, cfg->night_brightness,
+                 cfg->gaming_auto_open ? "true" : "false",
+                 cfg->gaming_full_bright ? "true" : "false",
+                 cfg->gaming_fps_window,
+                 cfg->gaming_summary ? "true" : "false",
+                 standby ? "true" : "false",
+                 g_sh.multi_state.connected_count,
+                 dp_json_escape(act_h, sizeof(act_h), g_sh.multi_state.active_host),
+                 dp_json_escape(pri_h, sizeof(pri_h), cfg->primary_pc),
+                 dp_json_escape(oth_h, sizeof(oth_h), other_pc),
+                 other_active ? "true" : "false",
+                 other_gaming ? "true" : "false");
+        dp_net_send_cmd_slot(i, cmd);
+    }
 }
 
 static void send_media_cmd(const char *action)
@@ -504,24 +686,103 @@ static void send_board_diag_now(void)
 {
     dp_board_sys_diag_t sd;
     dp_read_board_sys_diag(&sd);
-    char ip[40], iface[24];
-    dp_net_rx_get_local_endpoint(ip, sizeof(ip), iface, sizeof(iface));
 
-    char tok[64], esc_os[64], esc_ip[48], esc_if[32];
-    char cmd[384];
-    snprintf(cmd, sizeof(cmd),
-             "{\"cmd\":\"board_diag\",\"token\":\"%s\",\"fw\":\"%s\",\"os\":\"%s\","
-             "\"cpu_pct\":%d,\"soc_temp\":%.1f,\"ram_used_mb\":%d,\"ram_total_mb\":%d,"
-             "\"uptime_s\":%llu,\"ip\":\"%s\",\"iface\":\"%s\",\"wifi_dbm\":%d}",
-             dp_json_escape(tok, sizeof(tok), dp_settings_get()->lan_token),
-             DP_FW_VERSION,
-             dp_json_escape(esc_os, sizeof(esc_os), sd.os_name),
-             sd.cpu_pct, sd.soc_temp, sd.ram_used_mb, sd.ram_total_mb,
-             (unsigned long long)sd.uptime_s,
-             dp_json_escape(esc_ip, sizeof(esc_ip), ip),
-             dp_json_escape(esc_if, sizeof(esc_if), iface),
-             sd.wifi_dbm);
-    dp_net_send_cmd(cmd);
+    char tok[64], esc_os[64], esc_ip[48], esc_if[32], esc_wip[48];
+    char cmd[480];
+
+    for (int i = 0; i < DP_MAX_AGENTS; i++) {
+        if (!g_sh.multi_state.slot_connected[i]) {
+            continue;
+        }
+        char ip[40], iface[24];
+        dp_net_rx_get_slot_endpoint(i, ip, sizeof(ip), iface, sizeof(iface));
+
+        snprintf(cmd, sizeof(cmd),
+                 "{\"cmd\":\"board_diag\",\"token\":\"%s\",\"fw\":\"%s\",\"os\":\"%s\","
+                 "\"cpu_pct\":%d,\"soc_temp\":%.1f,\"ram_used_mb\":%d,\"ram_total_mb\":%d,"
+                 "\"uptime_s\":%llu,\"ip\":\"%s\",\"iface\":\"%s\",\"wifi_dbm\":%d,"
+                 "\"wifi_ip\":\"%s\",\"ssh_enabled\":%s}",
+                 dp_json_escape(tok, sizeof(tok), dp_settings_get()->lan_token),
+                 DP_FW_VERSION,
+                 dp_json_escape(esc_os, sizeof(esc_os), sd.os_name),
+                 sd.cpu_pct, sd.soc_temp, sd.ram_used_mb, sd.ram_total_mb,
+                 (unsigned long long)sd.uptime_s,
+                 dp_json_escape(esc_ip, sizeof(esc_ip), ip),
+                 dp_json_escape(esc_if, sizeof(esc_if), iface),
+                 sd.wifi_dbm,
+                 dp_json_escape(esc_wip, sizeof(esc_wip), sd.wifi_ip),
+                 sd.ssh_enabled ? "true" : "false");
+        dp_net_send_cmd_slot(i, cmd);
+    }
+}
+
+static void sync_detail_slots_if_open(void)
+{
+    if (g_sh.active_screen != DP_SCREEN_DETAIL) {
+        return;
+    }
+    if (g_sh.multi_state.active_slot >= 0) {
+        int other = 1 - g_sh.multi_state.active_slot;
+        if (g_sh.multi_state.slot_connected[other]) {
+            char tok[64], close_cmd[192];
+            snprintf(close_cmd, sizeof(close_cmd), "{\"cmd\":\"detail_close\",\"token\":\"%s\"}",
+                     dp_json_escape(tok, sizeof(tok), dp_settings_get()->lan_token));
+            dp_net_send_cmd_slot(other, close_cmd);
+        }
+        send_detail_cmd(true, g_sh.det_is_gpu);
+    }
+}
+
+static void on_home_pc_switch(void)
+{
+    if (!dp_net_rx_switch_active_pc()) {
+        return;
+    }
+    dp_net_rx_poll_multi(&g_sh.multi_state);
+    dp_ui_home_set_pc_count(g_sh.multi_state.connected_count);
+
+    dp_metrics_t incoming;
+    bool conn = false;
+    if (dp_net_rx_poll(&incoming, &conn, NULL)) {
+        g_sh.last_metrics = incoming;
+        dp_cover_sync_ui(incoming.has_media ? incoming.media_art_id : 0, false);
+    }
+    g_sh.connected = conn;
+    sync_agent_params();
+    sync_detail_slots_if_open();
+    if (g_sh.active_screen == DP_SCREEN_HOME) {
+        dp_ui_home_update_metrics(&g_sh.last_metrics, home_is_live(), home_is_demo());
+    } else if (g_sh.active_screen == DP_SCREEN_DETAIL) {
+        refresh_detail_view(true);
+    } else if (g_sh.active_screen == DP_SCREEN_GAMING) {
+        refresh_gaming_view(true);
+    } else {
+        update_live_views(&g_sh.last_metrics);
+    }
+
+    char msg[64];
+    snprintf(msg, sizeof(msg), "PC: %s",
+             g_sh.multi_state.active_host[0] ? g_sh.multi_state.active_host : "—");
+    show_osd_toast(msg);
+}
+
+void dp_ui_shell_set_demo_two_pc(bool enabled)
+{
+    dp_notify_queue_init(&g_sh.notify_q);
+    dismiss_notify_banner(false);
+    hide_gaming_summary();
+    if (g_sh.osd_pill) {
+        lv_obj_add_flag(g_sh.osd_pill, LV_OBJ_FLAG_HIDDEN);
+    }
+    g_sh.demo_two_pc = enabled;
+    if (enabled) {
+        snprintf(g_sh.last_metrics.host, sizeof(g_sh.last_metrics.host), "DESKTOP-PRO");
+        dp_ui_home_set_pc_count(2);
+    } else {
+        snprintf(g_sh.last_metrics.host, sizeof(g_sh.last_metrics.host), "DEMO");
+        dp_ui_home_set_pc_count(0);
+    }
+    dp_ui_home_update_metrics(&g_sh.last_metrics, home_is_live(), home_is_demo());
 }
 
 static void send_audio_vol_cmd(const char *target_id, int vol)
@@ -613,6 +874,29 @@ static dp_theme_mode_t resolve_effective_theme_mode(void)
     return DP_THEME_LIGHT;
 }
 
+static void set_dim_overlay_state(bool hidden, bool clickable, lv_opa_t opa)
+{
+    if (!g_sh.dim_overlay) {
+        return;
+    }
+    int h_val = hidden ? 1 : 0;
+    int c_val = clickable ? 1 : 0;
+    int o_val = (int)opa;
+
+    if (g_sh.last_dim_hidden != h_val) {
+        g_sh.last_dim_hidden = h_val;
+        set_flag_if_diff(g_sh.dim_overlay, LV_OBJ_FLAG_HIDDEN, hidden);
+    }
+    if (g_sh.last_dim_clickable != c_val) {
+        g_sh.last_dim_clickable = c_val;
+        set_flag_if_diff(g_sh.dim_overlay, LV_OBJ_FLAG_CLICKABLE, clickable);
+    }
+    if (!hidden && g_sh.last_dim_opa != o_val) {
+        g_sh.last_dim_opa = o_val;
+        lv_obj_set_style_bg_opa(g_sh.dim_overlay, opa, 0);
+    }
+}
+
 static void apply_brightness_visual(int pct)
 {
     if (g_sh.last_hw_bright_pct != pct) {
@@ -623,20 +907,16 @@ static void apply_brightness_visual(int pct)
         return;
     }
     if (pct <= 0) {
-        lv_obj_remove_flag(g_sh.dim_overlay, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(g_sh.dim_overlay, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_bg_opa(g_sh.dim_overlay, LV_OPA_COVER, 0);
+        set_dim_overlay_state(false, true, LV_OPA_COVER);
         return;
     }
-    lv_obj_remove_flag(g_sh.dim_overlay, LV_OBJ_FLAG_CLICKABLE);
     if (pct >= 99) {
-        lv_obj_add_flag(g_sh.dim_overlay, LV_OBJ_FLAG_HIDDEN);
+        set_dim_overlay_state(true, false, LV_OPA_TRANSP);
     } else {
-        lv_obj_remove_flag(g_sh.dim_overlay, LV_OBJ_FLAG_HIDDEN);
         int opa = ((100 - pct) * 210) / 100;
         if (opa < 0) opa = 0;
         if (opa > 205) opa = 205;
-        lv_obj_set_style_bg_opa(g_sh.dim_overlay, (lv_opa_t)opa, 0);
+        set_dim_overlay_state(false, false, (lv_opa_t)opa);
     }
 }
 
@@ -660,15 +940,11 @@ static void update_effective_brightness(void)
             dp_settings_apply_hw_backlight(hw_amb);
         }
 
-        if (g_sh.dim_overlay) {
-            lv_obj_remove_flag(g_sh.dim_overlay, LV_OBJ_FLAG_CLICKABLE);
-            lv_obj_remove_flag(g_sh.dim_overlay, LV_OBJ_FLAG_HIDDEN);
-            int vis_pct = (base_b * 68) / 100;
-            int opa = ((100 - vis_pct) * 190) / 100;
-            if (opa < 35) opa = 35;
-            if (opa > 180) opa = 180;
-            lv_obj_set_style_bg_opa(g_sh.dim_overlay, (lv_opa_t)opa, 0);
-        }
+        int vis_pct = (base_b * 68) / 100;
+        int opa = ((100 - vis_pct) * 190) / 100;
+        if (opa < 35) opa = 35;
+        if (opa > 180) opa = 180;
+        set_dim_overlay_state(false, false, (lv_opa_t)opa);
     } else if (is_night_active()) {
         apply_brightness_visual(cfg->night_brightness);
     } else {
@@ -680,6 +956,499 @@ static void on_blackout_wake_cb(lv_event_t *e)
 {
     (void)e;
     dp_ui_shell_wake_if_blackout();
+}
+
+static void hide_gaming_summary(void)
+{
+    if (g_sh.gsum_card) {
+        lv_obj_add_flag(g_sh.gsum_card, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void on_gsum_dismiss_cb(lv_event_t *e)
+{
+    (void)e;
+    hide_gaming_summary();
+}
+
+static void format_summary_duration(int secs, char *buf, size_t cap)
+{
+    if (secs < 0) secs = 0;
+    int h = secs / 3600;
+    int m = (secs % 3600) / 60;
+    int s = secs % 60;
+    if (h > 0) {
+        snprintf(buf, cap, "%d h %02d min", h, m);
+    } else if (m > 0) {
+        snprintf(buf, cap, "%d min %02d s", m, s);
+    } else {
+        snprintf(buf, cap, "%d s", s);
+    }
+}
+
+static void refresh_gaming_summary_view(void)
+{
+    if (!g_sh.gsum_card || !g_sh.cur_summary.valid) {
+        return;
+    }
+    const dp_palette_t *p = dp_theme_palette();
+    const dp_fonts_t *f = dp_theme_fonts();
+    const dp_settings_t *cfg = dp_settings_get();
+    const dp_gaming_summary_t *gs = &g_sh.cur_summary;
+
+    dp_style_glass_panel(g_sh.gsum_card, p, 26);
+    lv_obj_set_style_bg_color(g_sh.gsum_card,
+                              (p->mode == DP_THEME_DARK) ? lv_color_make(0x11, 0x1A, 0x29)
+                                                         : lv_color_make(0xFA, 0xFC, 0xFF), 0);
+    lv_obj_set_style_bg_opa(g_sh.gsum_card, 252, 0);
+    lv_obj_set_style_border_color(g_sh.gsum_card, p->acc, 0);
+    lv_obj_set_style_border_opa(g_sh.gsum_card, 165, 0);
+
+    dp_style_section_label(g_sh.gsum_eyebrow, p);
+    lv_label_set_text(g_sh.gsum_eyebrow, dp_tr(STR_GSUM_HDR));
+    lv_obj_set_style_text_color(g_sh.gsum_tap_hint, p->mute, 0);
+    lv_label_set_text(g_sh.gsum_tap_hint, dp_tr(STR_GSUM_TAP_CLOSE));
+
+    lv_obj_set_style_text_color(g_sh.gsum_title, p->ink, 0);
+    lv_label_set_text(g_sh.gsum_title, gs->name[0] ? gs->name : "Game");
+    lv_obj_set_style_text_color(g_sh.gsum_dur, p->acc, 0);
+    lv_obj_set_style_bg_color(g_sh.gsum_div1, p->line_color, 0);
+    lv_obj_set_style_bg_opa(g_sh.gsum_div1, p->line_opa, 0);
+    lv_obj_set_style_bg_color(g_sh.gsum_div2, p->line_color, 0);
+    lv_obj_set_style_bg_opa(g_sh.gsum_div2, p->line_opa, 0);
+
+    char dur_buf[32];
+    format_summary_duration(gs->duration_s, dur_buf, sizeof(dur_buf));
+    char cpu_buf[24] = "—";
+    char gpu_buf[24] = "—";
+    char gavg_buf[24] = "—";
+    if (gs->has_cpu_temp_max) {
+        snprintf(cpu_buf, sizeof(cpu_buf), "%.0f °C", gs->cpu_temp_max);
+    }
+    if (gs->has_gpu_temp_max) {
+        snprintf(gpu_buf, sizeof(gpu_buf), "%.0f °C", gs->gpu_temp_max);
+    }
+    if (gs->has_gpu_load_avg) {
+        snprintf(gavg_buf, sizeof(gavg_buf), "%d %%", gs->gpu_load_avg);
+    }
+    bool cpu_hot = gs->has_cpu_temp_max && ((int)(gs->cpu_temp_max + 0.5f) >= cfg->warn_temp_c);
+    bool gpu_hot = gs->has_gpu_temp_max && ((int)(gs->gpu_temp_max + 0.5f) >= cfg->warn_temp_c);
+
+    if (gs->rtss) {
+        lv_label_set_text(g_sh.gsum_dur, dur_buf);
+        lv_obj_remove_flag(g_sh.gsum_dur, LV_OBJ_FLAG_HIDDEN);
+
+        lv_label_set_text(g_sh.gsum_k_hdr[0], dp_tr(STR_GSUM_AVG_FPS));
+        lv_label_set_text(g_sh.gsum_k_hdr[1], dp_tr(STR_GAMING_LOW1));
+        lv_label_set_text(g_sh.gsum_k_hdr[2], dp_tr(STR_GAMING_FRAMETIME));
+
+        char fps_b[16], low_b[16], ft_b[24];
+        snprintf(fps_b, sizeof(fps_b), "%d", gs->fps_avg);
+        snprintf(low_b, sizeof(low_b), "%d", gs->fps_low1);
+        if (gs->ft_avg_tenths > 0) {
+            snprintf(ft_b, sizeof(ft_b), "%d.%d ms", gs->ft_avg_tenths / 10, gs->ft_avg_tenths % 10);
+        } else {
+            snprintf(ft_b, sizeof(ft_b), "— ms");
+        }
+        lv_obj_set_style_text_font(g_sh.gsum_k_val[0], f->num_46, 0);
+        lv_obj_set_style_text_font(g_sh.gsum_k_val[1], f->num_46, 0);
+        lv_obj_set_style_text_font(g_sh.gsum_k_val[2], f->num_32, 0);
+        lv_obj_set_y(g_sh.gsum_k_val[0], 116);
+        lv_obj_set_y(g_sh.gsum_k_val[1], 116);
+        lv_obj_set_y(g_sh.gsum_k_val[2], 124);
+        lv_obj_set_style_text_color(g_sh.gsum_k_val[0], p->ink, 0);
+        lv_obj_set_style_text_color(g_sh.gsum_k_val[1], p->ink, 0);
+        lv_obj_set_style_text_color(g_sh.gsum_k_val[2], p->ink, 0);
+        lv_label_set_text(g_sh.gsum_k_val[0], fps_b);
+        lv_label_set_text(g_sh.gsum_k_val[1], low_b);
+        lv_label_set_text(g_sh.gsum_k_val[2], ft_b);
+
+        lv_label_set_text(g_sh.gsum_b_hdr[0], dp_tr(STR_GSUM_MAX_CPU));
+        lv_label_set_text(g_sh.gsum_b_hdr[1], dp_tr(STR_GSUM_MAX_GPU));
+        lv_label_set_text(g_sh.gsum_b_hdr[2], dp_tr(STR_GSUM_GPU_AVG));
+        lv_label_set_text(g_sh.gsum_b_val[0], cpu_buf);
+        lv_label_set_text(g_sh.gsum_b_val[1], gpu_buf);
+        lv_label_set_text(g_sh.gsum_b_val[2], gavg_buf);
+        lv_obj_set_style_text_color(g_sh.gsum_b_val[0], cpu_hot ? p->warm : p->ink, 0);
+        lv_obj_set_style_text_color(g_sh.gsum_b_val[1], gpu_hot ? p->warm : p->ink, 0);
+        lv_obj_set_style_text_color(g_sh.gsum_b_val[2], p->ink, 0);
+        for (int i = 0; i < 3; i++) {
+            dp_style_section_label(g_sh.gsum_k_hdr[i], p);
+            dp_style_section_label(g_sh.gsum_b_hdr[i], p);
+            lv_obj_remove_flag(g_sh.gsum_b_hdr[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(g_sh.gsum_b_val[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        lv_obj_add_flag(g_sh.gsum_dur, LV_OBJ_FLAG_HIDDEN);
+
+        lv_label_set_text(g_sh.gsum_k_hdr[0], dp_tr(STR_GSUM_DURATION));
+        lv_label_set_text(g_sh.gsum_k_hdr[1], dp_tr(STR_GSUM_MAX_CPU));
+        lv_label_set_text(g_sh.gsum_k_hdr[2], dp_tr(STR_GSUM_MAX_GPU));
+        lv_obj_set_style_text_font(g_sh.gsum_k_val[0], f->num_30, 0);
+        lv_obj_set_style_text_font(g_sh.gsum_k_val[1], f->num_46, 0);
+        lv_obj_set_style_text_font(g_sh.gsum_k_val[2], f->num_46, 0);
+        lv_obj_set_y(g_sh.gsum_k_val[0], 124);
+        lv_obj_set_y(g_sh.gsum_k_val[1], 116);
+        lv_obj_set_y(g_sh.gsum_k_val[2], 116);
+        lv_obj_set_style_text_color(g_sh.gsum_k_val[0], p->ink, 0);
+        lv_obj_set_style_text_color(g_sh.gsum_k_val[1], cpu_hot ? p->warm : p->ink, 0);
+        lv_obj_set_style_text_color(g_sh.gsum_k_val[2], gpu_hot ? p->warm : p->ink, 0);
+        lv_label_set_text(g_sh.gsum_k_val[0], dur_buf);
+        lv_label_set_text(g_sh.gsum_k_val[1], cpu_buf);
+        lv_label_set_text(g_sh.gsum_k_val[2], gpu_buf);
+
+        lv_label_set_text(g_sh.gsum_b_hdr[0], dp_tr(STR_GSUM_GPU_AVG));
+        lv_label_set_text(g_sh.gsum_b_val[0], gavg_buf);
+        lv_obj_set_style_text_color(g_sh.gsum_b_val[0], p->ink, 0);
+        for (int i = 0; i < 3; i++) {
+            dp_style_section_label(g_sh.gsum_k_hdr[i], p);
+            dp_style_section_label(g_sh.gsum_b_hdr[i], p);
+        }
+        lv_obj_remove_flag(g_sh.gsum_b_hdr[0], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(g_sh.gsum_b_val[0], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(g_sh.gsum_b_hdr[1], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(g_sh.gsum_b_val[1], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(g_sh.gsum_b_hdr[2], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(g_sh.gsum_b_val[2], LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void show_gaming_summary(const dp_gaming_summary_t *gs)
+{
+    if (!g_sh.gsum_card || !gs || !gs->valid) {
+        return;
+    }
+    g_sh.cur_summary = *gs;
+    refresh_gaming_summary_view();
+    lv_obj_remove_flag(g_sh.gsum_card, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(g_sh.gsum_card);
+    if (g_sh.osd_pill && !lv_obj_has_flag(g_sh.osd_pill, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_move_foreground(g_sh.osd_pill);
+    }
+    g_sh.gsum_hide_ms = lv_tick_get() + 10000u;
+}
+
+static void build_gaming_summary_overlay(lv_obj_t *parent)
+{
+    const dp_fonts_t *f = dp_theme_fonts();
+    lv_obj_t *c = lv_obj_create(parent);
+    lv_obj_set_pos(c, 70, 82);
+    lv_obj_set_size(c, 660, 296);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(c, on_gsum_dismiss_cb, LV_EVENT_CLICKED, NULL);
+    g_sh.gsum_card = c;
+
+    g_sh.gsum_eyebrow = lv_label_create(c);
+    lv_label_set_text(g_sh.gsum_eyebrow, dp_tr(STR_GSUM_HDR));
+    lv_obj_set_pos(g_sh.gsum_eyebrow, 28, 22);
+
+    g_sh.gsum_tap_hint = lv_label_create(c);
+    lv_label_set_text(g_sh.gsum_tap_hint, dp_tr(STR_GSUM_TAP_CLOSE));
+    lv_obj_set_style_text_font(g_sh.gsum_tap_hint, f->reg_12, 0);
+    lv_obj_set_width(g_sh.gsum_tap_hint, 212);
+    lv_obj_set_style_text_align(g_sh.gsum_tap_hint, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(g_sh.gsum_tap_hint, 420, 20);
+
+    g_sh.gsum_title = lv_label_create(c);
+    lv_label_set_text(g_sh.gsum_title, "Game");
+    lv_obj_set_style_text_font(g_sh.gsum_title, f->num_24, 0);
+    lv_obj_set_width(g_sh.gsum_title, 440);
+    lv_label_set_long_mode(g_sh.gsum_title, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.gsum_title, 28, 42);
+
+    g_sh.gsum_dur = lv_label_create(c);
+    lv_label_set_text(g_sh.gsum_dur, "");
+    lv_obj_set_style_text_font(g_sh.gsum_dur, f->num_18, 0);
+    lv_obj_set_width(g_sh.gsum_dur, 156);
+    lv_obj_set_style_text_align(g_sh.gsum_dur, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(g_sh.gsum_dur, 476, 46);
+
+    g_sh.gsum_div1 = lv_obj_create(c);
+    lv_obj_remove_style_all(g_sh.gsum_div1);
+    lv_obj_set_pos(g_sh.gsum_div1, 28, 82);
+    lv_obj_set_size(g_sh.gsum_div1, 604, 1);
+
+    for (int i = 0; i < 3; i++) {
+        int32_t sx = 28 + i * 204;
+        g_sh.gsum_k_hdr[i] = lv_label_create(c);
+        lv_label_set_text(g_sh.gsum_k_hdr[i], "");
+        lv_obj_set_pos(g_sh.gsum_k_hdr[i], sx, 98);
+
+        g_sh.gsum_k_val[i] = lv_label_create(c);
+        lv_label_set_text(g_sh.gsum_k_val[i], "—");
+        lv_obj_set_style_text_font(g_sh.gsum_k_val[i], f->num_46, 0);
+        lv_obj_set_pos(g_sh.gsum_k_val[i], sx, 116);
+    }
+
+    g_sh.gsum_div2 = lv_obj_create(c);
+    lv_obj_remove_style_all(g_sh.gsum_div2);
+    lv_obj_set_pos(g_sh.gsum_div2, 28, 200);
+    lv_obj_set_size(g_sh.gsum_div2, 604, 1);
+
+    for (int i = 0; i < 3; i++) {
+        int32_t sx = 28 + i * 204;
+        g_sh.gsum_b_hdr[i] = lv_label_create(c);
+        lv_label_set_text(g_sh.gsum_b_hdr[i], "");
+        lv_obj_set_pos(g_sh.gsum_b_hdr[i], sx, 218);
+
+        g_sh.gsum_b_val[i] = lv_label_create(c);
+        lv_label_set_text(g_sh.gsum_b_val[i], "—");
+        lv_obj_set_style_text_font(g_sh.gsum_b_val[i], f->num_24, 0);
+        lv_obj_set_pos(g_sh.gsum_b_val[i], sx, 236);
+    }
+}
+
+void dp_ui_shell_show_demo_gaming_summary(bool with_rtss)
+{
+    if (g_sh.osd_pill) {
+        lv_obj_add_flag(g_sh.osd_pill, LV_OBJ_FLAG_HIDDEN);
+    }
+    dp_gaming_summary_t gs;
+    memset(&gs, 0, sizeof(gs));
+    gs.valid            = true;
+    gs.id               = with_rtss ? 9001 : 9002;
+    snprintf(gs.name, sizeof(gs.name), "%s", with_rtss ? "Cyberpunk 2077" : "Elden Ring");
+    gs.duration_s       = with_rtss ? 4320 : 2715;
+    gs.rtss             = with_rtss;
+    gs.fps_avg          = with_rtss ? 139 : 0;
+    gs.fps_low1         = with_rtss ? 118 : 0;
+    gs.ft_avg_tenths    = with_rtss ? 72 : 0;
+    gs.has_cpu_temp_max = true;
+    gs.cpu_temp_max     = with_rtss ? 76.0f : 72.0f;
+    gs.has_gpu_temp_max = true;
+    gs.gpu_temp_max     = with_rtss ? 69.0f : 81.0f;
+    gs.has_gpu_load_avg = true;
+    gs.gpu_load_avg     = with_rtss ? 91 : 84;
+    show_gaming_summary(&gs);
+}
+
+static void show_next_notify(void);
+
+static void dismiss_notify_banner(bool advance_queue)
+{
+    g_sh.ntf_visible = false;
+    if (g_sh.ntf_card) {
+        lv_obj_add_flag(g_sh.ntf_card, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (advance_queue) {
+        dp_notify_queue_pop(&g_sh.notify_q);
+        show_next_notify();
+    }
+}
+
+static void on_ntf_dismiss_cb(lv_event_t *e)
+{
+    (void)e;
+    dismiss_notify_banner(true);
+}
+
+static void on_ntf_gesture_cb(lv_event_t *e)
+{
+    (void)e;
+    lv_indev_t *indev = lv_indev_active();
+    if (indev && lv_indev_get_gesture_dir(indev) == LV_DIR_TOP) {
+        lv_indev_wait_release(indev);
+        dismiss_notify_banner(true);
+    }
+}
+
+static void on_ntf_mute_mic_cb(lv_event_t *e)
+{
+    (void)e;
+    g_sh.local_mic_muted = !g_sh.local_mic_muted;
+    send_audio_mute_cmd("mic");
+    dismiss_notify_banner(true);
+    show_osd_toast(dp_tr(g_sh.local_mic_muted ? STR_OSD_MIC_ON : STR_OSD_MIC_OFF));
+}
+
+static void refresh_notify_banner_view(void)
+{
+    if (!g_sh.ntf_card || !g_sh.ntf_active.valid) {
+        return;
+    }
+    const dp_palette_t *p = dp_theme_palette();
+    const dp_notify_t *nt = &g_sh.ntf_active;
+
+    dp_style_glass_panel(g_sh.ntf_card, p, 22);
+    lv_obj_set_style_bg_color(g_sh.ntf_card,
+                              (p->mode == DP_THEME_DARK) ? lv_color_make(0x13, 0x1D, 0x2F)
+                                                         : lv_color_make(0xFA, 0xFC, 0xFF), 0);
+    lv_obj_set_style_bg_opa(g_sh.ntf_card, 250, 0);
+    lv_obj_set_style_border_color(g_sh.ntf_card, (nt->kind == 2) ? p->ok : p->acc, 0);
+    lv_obj_set_style_border_opa(g_sh.ntf_card, 170, 0);
+
+    lv_color_t badge_bg = (nt->kind == 2) ? p->ok : p->acc_soft;
+    lv_opa_t badge_opa  = (nt->kind == 2) ? 45 : p->acc_soft_opa;
+    lv_color_t icon_col = (nt->kind == 2) ? p->ok : p->acc;
+    lv_obj_set_style_bg_color(g_sh.ntf_badge, badge_bg, 0);
+    lv_obj_set_style_bg_opa(g_sh.ntf_badge, badge_opa, 0);
+
+    const lv_image_dsc_t *ic = &ic_sc_gear;
+    if (nt->kind == 2) ic = &ic_sc_mic;
+    else if (nt->kind == 1) ic = &ic_sc_chat;
+    lv_image_set_src(g_sh.ntf_icon, ic);
+    tint_img(g_sh.ntf_icon, icon_col);
+
+    dp_style_section_label(g_sh.ntf_app, p);
+    lv_obj_set_style_text_color(g_sh.ntf_app, icon_col, 0);
+    char app_up[36];
+    snprintf(app_up, sizeof(app_up), "%s", nt->app);
+    for (int i = 0; app_up[i]; i++) {
+        app_up[i] = (char)toupper((unsigned char)app_up[i]);
+    }
+    lv_label_set_text(g_sh.ntf_app, app_up);
+
+    int queued_extra = (g_sh.notify_q.count > 1) ? (g_sh.notify_q.count - 1) : 0;
+    if (queued_extra > 0) {
+        char qbuf[12];
+        snprintf(qbuf, sizeof(qbuf), "+%d", queued_extra);
+        lv_label_set_text(g_sh.ntf_queue_lbl, qbuf);
+        lv_obj_set_style_text_color(g_sh.ntf_queue_lbl, p->mute, 0);
+        lv_obj_remove_flag(g_sh.ntf_queue_lbl, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(g_sh.ntf_queue_lbl, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    lv_obj_set_style_text_color(g_sh.ntf_title, p->ink, 0);
+    lv_obj_set_style_text_color(g_sh.ntf_body, p->mute, 0);
+    if (nt->title[0] != '\0') {
+        lv_label_set_text(g_sh.ntf_title, nt->title);
+        lv_label_set_text(g_sh.ntf_body, nt->body[0] ? nt->body : dp_tr(STR_NOTIFY_NEW));
+    } else {
+        lv_label_set_text(g_sh.ntf_title, nt->app);
+        lv_label_set_text(g_sh.ntf_body, dp_tr(STR_NOTIFY_NEW));
+    }
+
+    bool is_call = (nt->kind == 2);
+    if (is_call) {
+        int32_t tx = 86;
+        lv_obj_set_width(g_sh.ntf_title, 480);
+        lv_obj_set_width(g_sh.ntf_body, 480);
+        lv_obj_set_pos(g_sh.ntf_title, tx, 32);
+        lv_obj_set_pos(g_sh.ntf_body, tx, 56);
+        lv_obj_set_style_bg_color(g_sh.ntf_mute_btn, p->acc, 0);
+        lv_obj_set_style_bg_opa(g_sh.ntf_mute_btn, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(g_sh.ntf_mute_btn, 0, 0);
+        lv_obj_set_style_text_color(g_sh.ntf_mute_lbl, p->on_acc, 0);
+        lv_label_set_text(g_sh.ntf_mute_lbl, dp_tr(STR_NOTIFY_MUTE_MIC));
+        lv_obj_remove_flag(g_sh.ntf_mute_btn, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_set_width(g_sh.ntf_title, 608);
+        lv_obj_set_width(g_sh.ntf_body, 608);
+        lv_obj_add_flag(g_sh.ntf_mute_btn, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+static void show_next_notify(void)
+{
+    const dp_notify_t *front = dp_notify_queue_peek(&g_sh.notify_q);
+    if (!front || !g_sh.ntf_card) {
+        g_sh.ntf_visible = false;
+        if (g_sh.ntf_card) {
+            lv_obj_add_flag(g_sh.ntf_card, LV_OBJ_FLAG_HIDDEN);
+        }
+        return;
+    }
+    g_sh.ntf_active = *front;
+    g_sh.ntf_visible = true;
+    refresh_notify_banner_view();
+    lv_obj_remove_flag(g_sh.ntf_card, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(g_sh.ntf_card);
+    if (g_sh.osd_pill && !lv_obj_has_flag(g_sh.osd_pill, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_move_foreground(g_sh.osd_pill);
+    }
+    g_sh.ntf_hide_ms = lv_tick_get() + 6000u;
+}
+
+static void build_notify_banner(lv_obj_t *parent)
+{
+    const dp_fonts_t *f = dp_theme_fonts();
+    lv_obj_t *c = lv_obj_create(parent);
+    lv_obj_set_pos(c, 40, 12);
+    lv_obj_set_size(c, 720, 92);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(c, on_ntf_dismiss_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(c, on_ntf_gesture_cb, LV_EVENT_GESTURE, NULL);
+    g_sh.ntf_card = c;
+
+    g_sh.ntf_badge = lv_obj_create(c);
+    lv_obj_remove_style_all(g_sh.ntf_badge);
+    lv_obj_set_pos(g_sh.ntf_badge, 18, 22);
+    lv_obj_set_size(g_sh.ntf_badge, 48, 48);
+    lv_obj_set_style_radius(g_sh.ntf_badge, 14, 0);
+    lv_obj_remove_flag(g_sh.ntf_badge, LV_OBJ_FLAG_CLICKABLE);
+
+    g_sh.ntf_icon = lv_image_create(g_sh.ntf_badge);
+    lv_image_set_src(g_sh.ntf_icon, &ic_sc_chat);
+    lv_obj_center(g_sh.ntf_icon);
+
+    g_sh.ntf_app = lv_label_create(c);
+    lv_label_set_text(g_sh.ntf_app, "APP");
+    lv_obj_set_pos(g_sh.ntf_app, 86, 14);
+
+    g_sh.ntf_queue_lbl = lv_label_create(c);
+    lv_label_set_text(g_sh.ntf_queue_lbl, "");
+    lv_obj_set_style_text_font(g_sh.ntf_queue_lbl, f->reg_12, 0);
+    lv_obj_set_width(g_sh.ntf_queue_lbl, 60);
+    lv_obj_set_style_text_align(g_sh.ntf_queue_lbl, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(g_sh.ntf_queue_lbl, 636, 13);
+
+    g_sh.ntf_title = lv_label_create(c);
+    lv_label_set_text(g_sh.ntf_title, "");
+    lv_obj_set_style_text_font(g_sh.ntf_title, f->med_14, 0);
+    lv_obj_set_width(g_sh.ntf_title, 608);
+    lv_label_set_long_mode(g_sh.ntf_title, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.ntf_title, 86, 32);
+
+    g_sh.ntf_body = lv_label_create(c);
+    lv_label_set_text(g_sh.ntf_body, "");
+    lv_obj_set_style_text_font(g_sh.ntf_body, f->reg_12, 0);
+    lv_obj_set_width(g_sh.ntf_body, 608);
+    lv_label_set_long_mode(g_sh.ntf_body, LV_LABEL_LONG_DOT);
+    lv_obj_set_pos(g_sh.ntf_body, 86, 56);
+
+    g_sh.ntf_mute_btn = lv_obj_create(c);
+    lv_obj_set_size(g_sh.ntf_mute_btn, 114, 34);
+    lv_obj_set_pos(g_sh.ntf_mute_btn, 584, 34);
+    lv_obj_set_style_radius(g_sh.ntf_mute_btn, 17, 0);
+    lv_obj_remove_flag(g_sh.ntf_mute_btn, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(g_sh.ntf_mute_btn, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(g_sh.ntf_mute_btn, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(g_sh.ntf_mute_btn, on_ntf_mute_mic_cb, LV_EVENT_CLICKED, NULL);
+
+    g_sh.ntf_mute_lbl = lv_label_create(g_sh.ntf_mute_btn);
+    lv_label_set_text(g_sh.ntf_mute_lbl, dp_tr(STR_NOTIFY_MUTE_MIC));
+    lv_obj_set_style_text_font(g_sh.ntf_mute_lbl, f->med_14, 0);
+    lv_obj_center(g_sh.ntf_mute_lbl);
+}
+
+void dp_ui_shell_show_demo_notify(int kind)
+{
+    if (g_sh.osd_pill) {
+        lv_obj_add_flag(g_sh.osd_pill, LV_OBJ_FLAG_HIDDEN);
+    }
+    hide_gaming_summary();
+    dp_notify_queue_init(&g_sh.notify_q);
+    dp_notify_t nt;
+    memset(&nt, 0, sizeof(nt));
+    nt.valid = true;
+    nt.id    = (kind == 2) ? 7002 : 7001;
+    nt.kind  = kind;
+    if (kind == 2) {
+        snprintf(nt.app, sizeof(nt.app), "Discord");
+        snprintf(nt.title, sizeof(nt.title), "Alex — Chiamata vocale in arrivo");
+        snprintf(nt.body, sizeof(nt.body), "Canale Squadra · Clicca per rispondere sul PC");
+    } else {
+        snprintf(nt.app, sizeof(nt.app), "WhatsApp");
+        snprintf(nt.title, sizeof(nt.title), "Marco");
+        snprintf(nt.body, sizeof(nt.body), "Sei online stasera per una partita veloce?");
+    }
+    dp_notify_queue_push(&g_sh.notify_q, &nt);
+    show_next_notify();
 }
 
 static void show_osd_toast(const char *msg)
@@ -2338,7 +3107,7 @@ static void push_history_sample(const dp_metrics_t *m)
     }
 }
 
-static void refresh_detail_view(void)
+static void refresh_detail_view(bool force_chart)
 {
     if (!g_sh.det_left_card) {
         return;
@@ -2346,10 +3115,11 @@ static void refresh_detail_view(void)
     const dp_palette_t *p = dp_theme_palette();
     const dp_metrics_t *m = &g_sh.last_metrics;
     float warn_t = (float)dp_settings_get()->warn_temp_c;
+    uint32_t now_ms = lv_tick_get();
     char buf[192];
 
     bool is_gpu = g_sh.det_is_gpu;
-    lv_label_set_text(g_sh.det_hdr, dp_tr(is_gpu ? STR_DETAIL_GPU_HDR : STR_DETAIL_CPU_HDR));
+    set_label_if_diff(g_sh.det_hdr, dp_tr(is_gpu ? STR_DETAIL_GPU_HDR : STR_DETAIL_CPU_HDR));
 
     const int16_t *h_load = is_gpu ? g_sh.hist_gpu_load : g_sh.hist_cpu_load;
     const int16_t *h_temp = is_gpu ? g_sh.hist_gpu_temp : g_sh.hist_cpu_temp;
@@ -2357,19 +3127,24 @@ static void refresh_detail_view(void)
     int min_l = 100, max_l = 0, sum_l = 0, cnt_l = 0;
     int pad_empty = DP_HIST_LEN - g_sh.hist_count;
     int oldest = (g_sh.hist_head - g_sh.hist_count + DP_HIST_LEN) % DP_HIST_LEN;
+    bool update_chart = force_chart || (now_ms - g_sh.last_det_chart_ms) >= 1000u;
 
     for (int i = 0; i < DP_HIST_LEN; i++) {
         if (i < pad_empty) {
-            lv_chart_set_value_by_id(g_sh.det_chart, g_sh.det_ser_load, (uint32_t)i, LV_CHART_POINT_NONE);
-            lv_chart_set_value_by_id(g_sh.det_chart, g_sh.det_ser_temp, (uint32_t)i, LV_CHART_POINT_NONE);
+            if (update_chart) {
+                lv_chart_set_value_by_id(g_sh.det_chart, g_sh.det_ser_load, (uint32_t)i, LV_CHART_POINT_NONE);
+                lv_chart_set_value_by_id(g_sh.det_chart, g_sh.det_ser_temp, (uint32_t)i, LV_CHART_POINT_NONE);
+            }
         } else {
             int ring_i = (oldest + (i - pad_empty)) % DP_HIST_LEN;
             int16_t lv = h_load[ring_i];
             int16_t tv = h_temp[ring_i];
-            lv_chart_set_value_by_id(g_sh.det_chart, g_sh.det_ser_load, (uint32_t)i,
-                                     (lv >= 0) ? lv : LV_CHART_POINT_NONE);
-            lv_chart_set_value_by_id(g_sh.det_chart, g_sh.det_ser_temp, (uint32_t)i,
-                                     (tv >= 0) ? (tv > 100 ? 100 : tv) : LV_CHART_POINT_NONE);
+            if (update_chart) {
+                lv_chart_set_value_by_id(g_sh.det_chart, g_sh.det_ser_load, (uint32_t)i,
+                                         (lv >= 0) ? lv : LV_CHART_POINT_NONE);
+                lv_chart_set_value_by_id(g_sh.det_chart, g_sh.det_ser_temp, (uint32_t)i,
+                                         (tv >= 0) ? (tv > 100 ? 100 : tv) : LV_CHART_POINT_NONE);
+            }
             if (lv >= 0) {
                 if (lv < min_l) min_l = lv;
                 if (lv > max_l) max_l = lv;
@@ -2378,7 +3153,10 @@ static void refresh_detail_view(void)
             }
         }
     }
-    lv_chart_refresh(g_sh.det_chart);
+    if (update_chart) {
+        g_sh.last_det_chart_ms = now_ms;
+        lv_chart_refresh(g_sh.det_chart);
+    }
 
     int avg_l = (cnt_l > 0) ? ((sum_l + cnt_l / 2) / cnt_l) : 0;
     if (cnt_l == 0) min_l = 0;
@@ -2386,16 +3164,22 @@ static void refresh_detail_view(void)
     if (!is_gpu) {
         int cur_l = m->valid ? (int)(m->cpu_load + 0.5f) : 0;
         snprintf(buf, sizeof(buf), "%d%%", cur_l);
-        lv_label_set_text(g_sh.det_big_val, buf);
+        set_label_if_diff(g_sh.det_big_val, buf);
 
+        int tstyle = 0;
         if (m->valid && m->has_cpu_temp) {
             snprintf(buf, sizeof(buf), "%.0f°C", m->cpu_temp);
-            lv_obj_set_style_text_color(g_sh.det_big_temp, (m->cpu_temp >= warn_t) ? p->warm : p->ink, 0);
+            tstyle = (m->cpu_temp >= warn_t) ? 2 : 1;
         } else {
             snprintf(buf, sizeof(buf), "— °C");
-            lv_obj_set_style_text_color(g_sh.det_big_temp, p->mute, 0);
+            tstyle = 0;
         }
-        lv_label_set_text(g_sh.det_big_temp, buf);
+        if (g_sh.last_det_temp_style != tstyle) {
+            g_sh.last_det_temp_style = tstyle;
+            lv_obj_set_style_text_color(g_sh.det_big_temp,
+                                        (tstyle == 2) ? p->warm : ((tstyle == 1) ? p->ink : p->mute), 0);
+        }
+        set_label_if_diff(g_sh.det_big_temp, buf);
 
         char stats[96];
         snprintf(stats, sizeof(stats), dp_tr(STR_DETAIL_MIN_MAX), min_l, avg_l, max_l);
@@ -2404,61 +3188,71 @@ static void refresh_detail_view(void)
         } else {
             snprintf(buf, sizeof(buf), "%s", stats);
         }
-        lv_label_set_text(g_sh.det_sub_stats, buf);
+        set_label_if_diff(g_sh.det_sub_stats, buf);
 
         int n_thr = (m->valid && m->cpu_core_cnt > 0) ? m->cpu_core_cnt : 12;
         if (n_thr > DP_UI_MAX_THREADS) n_thr = DP_UI_MAX_THREADS;
         snprintf(buf, sizeof(buf), "%s (%d)", dp_tr(STR_DETAIL_THREADS_HDR),
                  (m->valid && m->cpu_core_cnt > 0) ? m->cpu_core_cnt : n_thr);
-        lv_label_set_text(g_sh.det_right_hdr, buf);
+        set_label_if_diff(g_sh.det_right_hdr, buf);
 
-        lv_obj_remove_flag(g_sh.det_cpu_box, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(g_sh.det_gpu_box, LV_OBJ_FLAG_HIDDEN);
+        set_flag_if_diff(g_sh.det_cpu_box, LV_OBJ_FLAG_HIDDEN, false);
+        set_flag_if_diff(g_sh.det_gpu_box, LV_OBJ_FLAG_HIDDEN, true);
 
+        bool layout_changed = force_chart || (g_sh.last_det_nthr != n_thr);
+        g_sh.last_det_nthr = n_thr;
         int rows = (n_thr + 1) / 2;
         int32_t row_pitch = (rows <= 6) ? 25 : 19;
 
         for (int i = 0; i < DP_UI_MAX_THREADS; i++) {
             if (i < n_thr) {
-                int col = i % 2;
-                int row = i / 2;
-                int32_t sx = col * 136;
-                int32_t sy = row * row_pitch;
+                if (layout_changed) {
+                    int col = i % 2;
+                    int row = i / 2;
+                    int32_t sx = col * 136;
+                    int32_t sy = row * row_pitch;
 
-                lv_obj_remove_flag(g_sh.det_thr_names[i], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_remove_flag(g_sh.det_thr_vals[i], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_remove_flag(g_sh.det_thr_bars[i], LV_OBJ_FLAG_HIDDEN);
+                    set_flag_if_diff(g_sh.det_thr_names[i], LV_OBJ_FLAG_HIDDEN, false);
+                    set_flag_if_diff(g_sh.det_thr_vals[i], LV_OBJ_FLAG_HIDDEN, false);
+                    set_flag_if_diff(g_sh.det_thr_bars[i], LV_OBJ_FLAG_HIDDEN, false);
 
-                lv_obj_set_pos(g_sh.det_thr_names[i], sx, sy);
-                lv_obj_set_pos(g_sh.det_thr_vals[i], sx + 74, sy - 1);
-                lv_obj_set_pos(g_sh.det_thr_bars[i], sx, sy + 14);
+                    lv_obj_set_pos(g_sh.det_thr_names[i], sx, sy);
+                    lv_obj_set_pos(g_sh.det_thr_vals[i], sx + 74, sy - 1);
+                    lv_obj_set_pos(g_sh.det_thr_bars[i], sx, sy + 14);
+                }
 
                 int pct = (m->valid && i < m->cpu_core_cnt) ? m->cpu_cores[i] : 0;
                 snprintf(buf, sizeof(buf), "%d%%", pct);
                 set_label_if_diff(g_sh.det_thr_vals[i], buf);
-                lv_bar_set_value(g_sh.det_thr_bars[i], pct, LV_ANIM_OFF);
+                set_bar_if_diff(g_sh.det_thr_bars[i], pct);
 
-                bool hot_thr = (pct >= 85);
-                lv_obj_set_style_text_color(g_sh.det_thr_vals[i], hot_thr ? p->warm : p->ink, 0);
-                lv_obj_set_style_bg_color(g_sh.det_thr_bars[i], hot_thr ? p->warm : p->acc, LV_PART_INDICATOR);
-            } else {
-                lv_obj_add_flag(g_sh.det_thr_names[i], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(g_sh.det_thr_vals[i], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_add_flag(g_sh.det_thr_bars[i], LV_OBJ_FLAG_HIDDEN);
+                int8_t hot_thr = (pct >= 85) ? 1 : 0;
+                if (g_sh.last_det_thr_hot[i] != hot_thr) {
+                    g_sh.last_det_thr_hot[i] = hot_thr;
+                    lv_obj_set_style_text_color(g_sh.det_thr_vals[i], hot_thr ? p->warm : p->ink, 0);
+                    lv_obj_set_style_bg_color(g_sh.det_thr_bars[i], hot_thr ? p->warm : p->acc, LV_PART_INDICATOR);
+                }
+            } else if (layout_changed) {
+                set_flag_if_diff(g_sh.det_thr_names[i], LV_OBJ_FLAG_HIDDEN, true);
+                set_flag_if_diff(g_sh.det_thr_vals[i], LV_OBJ_FLAG_HIDDEN, true);
+                set_flag_if_diff(g_sh.det_thr_bars[i], LV_OBJ_FLAG_HIDDEN, true);
             }
         }
 
         int pcnt = m->valid ? m->cpu_proc_cnt : 0;
+        int8_t proc_mute = (pcnt == 0) ? 1 : 0;
+        if (g_sh.last_det_proc_mute != proc_mute) {
+            g_sh.last_det_proc_mute = proc_mute;
+            lv_obj_set_style_text_color(g_sh.det_proc_names[0], proc_mute ? p->mute : p->ink, 0);
+        }
         for (int i = 0; i < DP_PROC_MAX; i++) {
             if (i < pcnt) {
                 set_label_if_diff(g_sh.det_proc_names[i], m->cpu_procs[i].name);
                 snprintf(buf, sizeof(buf), "%.1f%%", (float)m->cpu_procs[i].val_x10 / 10.0f);
                 set_label_if_diff(g_sh.det_proc_vals[i], buf);
-                lv_obj_set_style_text_color(g_sh.det_proc_names[i], p->ink, 0);
             } else if (i == 0 && pcnt == 0) {
                 set_label_if_diff(g_sh.det_proc_names[0], dp_tr(STR_DETAIL_PROCS_EMPTY));
                 set_label_if_diff(g_sh.det_proc_vals[0], "");
-                lv_obj_set_style_text_color(g_sh.det_proc_names[0], p->mute, 0);
             } else {
                 set_label_if_diff(g_sh.det_proc_names[i], "");
                 set_label_if_diff(g_sh.det_proc_vals[i], "");
@@ -2467,16 +3261,22 @@ static void refresh_detail_view(void)
     } else {
         int cur_l = (m->valid && m->has_gpu) ? (int)(m->gpu_load + 0.5f) : 0;
         snprintf(buf, sizeof(buf), "%d%%", cur_l);
-        lv_label_set_text(g_sh.det_big_val, buf);
+        set_label_if_diff(g_sh.det_big_val, buf);
 
+        int tstyle = 0;
         if (m->valid && m->has_gpu && m->has_gpu_temp) {
             snprintf(buf, sizeof(buf), "%.0f°C", m->gpu_temp);
-            lv_obj_set_style_text_color(g_sh.det_big_temp, (m->gpu_temp >= warn_t) ? p->warm : p->ink, 0);
+            tstyle = (m->gpu_temp >= warn_t) ? 2 : 1;
         } else {
             snprintf(buf, sizeof(buf), "— °C");
-            lv_obj_set_style_text_color(g_sh.det_big_temp, p->mute, 0);
+            tstyle = 0;
         }
-        lv_label_set_text(g_sh.det_big_temp, buf);
+        if (g_sh.last_det_temp_style != tstyle) {
+            g_sh.last_det_temp_style = tstyle;
+            lv_obj_set_style_text_color(g_sh.det_big_temp,
+                                        (tstyle == 2) ? p->warm : ((tstyle == 1) ? p->ink : p->mute), 0);
+        }
+        set_label_if_diff(g_sh.det_big_temp, buf);
 
         char stats[96];
         snprintf(stats, sizeof(stats), dp_tr(STR_DETAIL_MIN_MAX), min_l, avg_l, max_l);
@@ -2485,72 +3285,75 @@ static void refresh_detail_view(void)
         } else {
             snprintf(buf, sizeof(buf), "%s", stats);
         }
-        lv_label_set_text(g_sh.det_sub_stats, buf);
+        set_label_if_diff(g_sh.det_sub_stats, buf);
 
-        lv_label_set_text(g_sh.det_right_hdr, dp_tr(STR_DETAIL_GPU_SUB_HDR));
-        lv_obj_add_flag(g_sh.det_cpu_box, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(g_sh.det_gpu_box, LV_OBJ_FLAG_HIDDEN);
+        set_label_if_diff(g_sh.det_right_hdr, dp_tr(STR_DETAIL_GPU_SUB_HDR));
+        set_flag_if_diff(g_sh.det_cpu_box, LV_OBJ_FLAG_HIDDEN, true);
+        set_flag_if_diff(g_sh.det_gpu_box, LV_OBJ_FLAG_HIDDEN, false);
 
         /* 0: Potenza (0..220 W) */
-        lv_label_set_text(g_sh.det_gpu_names[0], dp_tr(STR_DETAIL_POWER));
+        set_label_if_diff(g_sh.det_gpu_names[0], dp_tr(STR_DETAIL_POWER));
         if (m->valid && m->has_gpu && m->has_gpu_power) {
             snprintf(buf, sizeof(buf), "%.1f W", m->gpu_power_w);
             int pm = (int)(m->gpu_power_w * 1000.0f / 220.0f);
             if (pm > 1000) pm = 1000;
-            lv_bar_set_value(g_sh.det_gpu_bars[0], pm, LV_ANIM_OFF);
+            set_bar_if_diff(g_sh.det_gpu_bars[0], ((pm + 5) / 10) * 10);
         } else {
             snprintf(buf, sizeof(buf), "— W");
-            lv_bar_set_value(g_sh.det_gpu_bars[0], 0, LV_ANIM_OFF);
+            set_bar_if_diff(g_sh.det_gpu_bars[0], 0);
         }
-        lv_label_set_text(g_sh.det_gpu_vals[0], buf);
+        set_label_if_diff(g_sh.det_gpu_vals[0], buf);
 
         /* 1: VRAM (MB) */
-        lv_label_set_text(g_sh.det_gpu_names[1], "VRAM");
+        set_label_if_diff(g_sh.det_gpu_names[1], "VRAM");
         if (m->valid && m->has_gpu && m->gpu_vram_total_mb > 0) {
             snprintf(buf, sizeof(buf), "%d / %d MB", m->gpu_vram_used_mb, m->gpu_vram_total_mb);
             int pm = (m->gpu_vram_used_mb * 1000) / m->gpu_vram_total_mb;
-            lv_bar_set_value(g_sh.det_gpu_bars[1], pm, LV_ANIM_OFF);
+            set_bar_if_diff(g_sh.det_gpu_bars[1], ((pm + 5) / 10) * 10);
         } else {
             snprintf(buf, sizeof(buf), "— MB");
-            lv_bar_set_value(g_sh.det_gpu_bars[1], 0, LV_ANIM_OFF);
+            set_bar_if_diff(g_sh.det_gpu_bars[1], 0);
         }
-        lv_label_set_text(g_sh.det_gpu_vals[1], buf);
+        set_label_if_diff(g_sh.det_gpu_vals[1], buf);
 
         /* 2: Frequenza Core (0..2250 MHz) */
-        lv_label_set_text(g_sh.det_gpu_names[2], dp_tr(STR_DETAIL_CLOCK));
+        set_label_if_diff(g_sh.det_gpu_names[2], dp_tr(STR_DETAIL_CLOCK));
         if (m->valid && m->has_gpu && m->has_gpu_clock) {
             snprintf(buf, sizeof(buf), "%d MHz", m->gpu_clock_mhz);
             int pm = (m->gpu_clock_mhz * 1000) / 2250;
             if (pm > 1000) pm = 1000;
-            lv_bar_set_value(g_sh.det_gpu_bars[2], pm, LV_ANIM_OFF);
+            set_bar_if_diff(g_sh.det_gpu_bars[2], ((pm + 5) / 10) * 10);
         } else {
             snprintf(buf, sizeof(buf), "— MHz");
-            lv_bar_set_value(g_sh.det_gpu_bars[2], 0, LV_ANIM_OFF);
+            set_bar_if_diff(g_sh.det_gpu_bars[2], 0);
         }
-        lv_label_set_text(g_sh.det_gpu_vals[2], buf);
+        set_label_if_diff(g_sh.det_gpu_vals[2], buf);
 
         /* 3: Ventola (%) */
-        lv_label_set_text(g_sh.det_gpu_names[3], dp_tr(STR_DETAIL_FAN));
+        set_label_if_diff(g_sh.det_gpu_names[3], dp_tr(STR_DETAIL_FAN));
         if (m->valid && m->has_gpu && m->has_gpu_fan) {
             snprintf(buf, sizeof(buf), "%d%%", m->gpu_fan_pct);
-            lv_bar_set_value(g_sh.det_gpu_bars[3], m->gpu_fan_pct * 10, LV_ANIM_OFF);
+            set_bar_if_diff(g_sh.det_gpu_bars[3], m->gpu_fan_pct * 10);
         } else {
             snprintf(buf, sizeof(buf), "—%%");
-            lv_bar_set_value(g_sh.det_gpu_bars[3], 0, LV_ANIM_OFF);
+            set_bar_if_diff(g_sh.det_gpu_bars[3], 0);
         }
-        lv_label_set_text(g_sh.det_gpu_vals[3], buf);
+        set_label_if_diff(g_sh.det_gpu_vals[3], buf);
 
         int pcnt = m->valid ? m->gpu_proc_cnt : 0;
+        int8_t proc_mute = (pcnt == 0) ? 1 : 0;
+        if (g_sh.last_det_proc_mute != proc_mute) {
+            g_sh.last_det_proc_mute = proc_mute;
+            lv_obj_set_style_text_color(g_sh.det_proc_names[0], proc_mute ? p->mute : p->ink, 0);
+        }
         for (int i = 0; i < DP_PROC_MAX; i++) {
             if (i < pcnt) {
                 set_label_if_diff(g_sh.det_proc_names[i], m->gpu_procs[i].name);
                 snprintf(buf, sizeof(buf), "%d MB", m->gpu_procs[i].mb);
                 set_label_if_diff(g_sh.det_proc_vals[i], buf);
-                lv_obj_set_style_text_color(g_sh.det_proc_names[i], p->ink, 0);
             } else if (i == 0 && pcnt == 0) {
                 set_label_if_diff(g_sh.det_proc_names[0], dp_tr(STR_DETAIL_PROCS_EMPTY));
                 set_label_if_diff(g_sh.det_proc_vals[0], "");
-                lv_obj_set_style_text_color(g_sh.det_proc_names[0], p->mute, 0);
             } else {
                 set_label_if_diff(g_sh.det_proc_names[i], "");
                 set_label_if_diff(g_sh.det_proc_vals[i], "");
@@ -2559,7 +3362,7 @@ static void refresh_detail_view(void)
     }
 }
 
-static void refresh_gaming_view(void)
+static void refresh_gaming_view(bool force_chart)
 {
     if (!g_sh.gam_left_card) {
         return;
@@ -2568,6 +3371,7 @@ static void refresh_gaming_view(void)
     const dp_metrics_t *m = &g_sh.last_metrics;
     const dp_settings_t *cfg = dp_settings_get();
     float warn_t = (float)cfg->warn_temp_c;
+    uint32_t now_ms = lv_tick_get();
     char buf[128];
 
     bool active = m->valid && m->gaming.active;
@@ -2617,46 +3421,62 @@ static void refresh_gaming_view(void)
         set_label_if_diff(g_sh.gam_stat_val[2], "—");
     }
 
-    int pad_empty = DP_HIST_LEN - g_sh.hist_count;
-    int oldest = (g_sh.hist_head - g_sh.hist_count + DP_HIST_LEN) % DP_HIST_LEN;
-    int max_ft = 240;
-    for (int i = 0; i < DP_HIST_LEN; i++) {
-        if (i >= pad_empty) {
-            int ring_i = (oldest + (i - pad_empty)) % DP_HIST_LEN;
-            if (g_sh.hist_ft_tenths[ring_i] > max_ft) max_ft = g_sh.hist_ft_tenths[ring_i];
+    if (force_chart || (now_ms - g_sh.last_gam_chart_ms) >= 1000u) {
+        g_sh.last_gam_chart_ms = now_ms;
+        int pad_empty = DP_HIST_LEN - g_sh.hist_count;
+        int oldest = (g_sh.hist_head - g_sh.hist_count + DP_HIST_LEN) % DP_HIST_LEN;
+        int max_ft = 240;
+        for (int i = 0; i < DP_HIST_LEN; i++) {
+            if (i >= pad_empty) {
+                int ring_i = (oldest + (i - pad_empty)) % DP_HIST_LEN;
+                if (g_sh.hist_ft_tenths[ring_i] > max_ft) max_ft = g_sh.hist_ft_tenths[ring_i];
+            }
         }
-    }
-    if (max_ft > 600) max_ft = 600;
-    lv_chart_set_range(g_sh.gam_chart, LV_CHART_AXIS_PRIMARY_Y, 0, max_ft);
-    for (int i = 0; i < DP_HIST_LEN; i++) {
-        if (i < pad_empty) {
-            lv_chart_set_value_by_id(g_sh.gam_chart, g_sh.gam_ser_ft, (uint32_t)i, LV_CHART_POINT_NONE);
-        } else {
-            int ring_i = (oldest + (i - pad_empty)) % DP_HIST_LEN;
-            int16_t ft = g_sh.hist_ft_tenths[ring_i];
-            lv_chart_set_value_by_id(g_sh.gam_chart, g_sh.gam_ser_ft, (uint32_t)i,
-                                     (ft > 0) ? (ft > max_ft ? max_ft : ft) : LV_CHART_POINT_NONE);
+        if (max_ft > 600) max_ft = 600;
+        if (g_sh.last_gam_max_ft != max_ft) {
+            g_sh.last_gam_max_ft = max_ft;
+            lv_chart_set_range(g_sh.gam_chart, LV_CHART_AXIS_PRIMARY_Y, 0, max_ft);
         }
+        for (int i = 0; i < DP_HIST_LEN; i++) {
+            if (i < pad_empty) {
+                lv_chart_set_value_by_id(g_sh.gam_chart, g_sh.gam_ser_ft, (uint32_t)i, LV_CHART_POINT_NONE);
+            } else {
+                int ring_i = (oldest + (i - pad_empty)) % DP_HIST_LEN;
+                int16_t ft = g_sh.hist_ft_tenths[ring_i];
+                lv_chart_set_value_by_id(g_sh.gam_chart, g_sh.gam_ser_ft, (uint32_t)i,
+                                         (ft > 0) ? (ft > max_ft ? max_ft : ft) : LV_CHART_POINT_NONE);
+            }
+        }
+        lv_chart_refresh(g_sh.gam_chart);
     }
-    lv_chart_refresh(g_sh.gam_chart);
     set_label_if_diff(g_sh.gam_chart_src, m->gaming.rtss ? "RivaTuner" : "—");
 
     /* GPU right card */
     if (m->valid && m->has_gpu) {
+        int gtstyle = 0;
         if (m->has_gpu_temp) {
             snprintf(buf, sizeof(buf), "%.0f °C", m->gpu_temp);
-            lv_obj_set_style_text_color(g_sh.gam_gpu_temp, (m->gpu_temp >= warn_t) ? p->warm : p->ink, 0);
+            gtstyle = (m->gpu_temp >= warn_t) ? 2 : 1;
         } else {
             snprintf(buf, sizeof(buf), "— °C");
-            lv_obj_set_style_text_color(g_sh.gam_gpu_temp, p->mute, 0);
+            gtstyle = 0;
+        }
+        if (g_sh.last_gam_gpu_tstyle != gtstyle) {
+            g_sh.last_gam_gpu_tstyle = gtstyle;
+            lv_obj_set_style_text_color(g_sh.gam_gpu_temp,
+                                        (gtstyle == 2) ? p->warm : ((gtstyle == 1) ? p->ink : p->mute), 0);
         }
         set_label_if_diff(g_sh.gam_gpu_temp, buf);
 
         int gl = (int)(m->gpu_load + 0.5f);
         snprintf(buf, sizeof(buf), "%d %%", gl);
         set_label_if_diff(g_sh.gam_gpu_load, buf);
-        lv_bar_set_value(g_sh.gam_gpu_bar, gl, LV_ANIM_OFF);
-        lv_obj_set_style_bg_color(g_sh.gam_gpu_bar, (m->has_gpu_temp && m->gpu_temp >= warn_t) ? p->warm : p->acc, LV_PART_INDICATOR);
+        set_bar_if_diff(g_sh.gam_gpu_bar, gl);
+        int gbstyle = (m->has_gpu_temp && m->gpu_temp >= warn_t) ? 1 : 0;
+        if (g_sh.last_gam_gpu_bstyle != gbstyle) {
+            g_sh.last_gam_gpu_bstyle = gbstyle;
+            lv_obj_set_style_bg_color(g_sh.gam_gpu_bar, gbstyle ? p->warm : p->acc, LV_PART_INDICATOR);
+        }
 
         if (m->has_gpu_clock && m->has_gpu_power) {
             snprintf(buf, sizeof(buf), "%.1f GHz · %.0f W", (float)m->gpu_clock_mhz / 1000.0f, m->gpu_power_w);
@@ -2678,20 +3498,30 @@ static void refresh_gaming_view(void)
 
     /* CPU right card */
     if (m->valid) {
+        int ctstyle = 0;
         if (m->has_cpu_temp) {
             snprintf(buf, sizeof(buf), "%.0f °C", m->cpu_temp);
-            lv_obj_set_style_text_color(g_sh.gam_cpu_temp, (m->cpu_temp >= warn_t) ? p->warm : p->ink, 0);
+            ctstyle = (m->cpu_temp >= warn_t) ? 2 : 1;
         } else {
             snprintf(buf, sizeof(buf), "— °C");
-            lv_obj_set_style_text_color(g_sh.gam_cpu_temp, p->mute, 0);
+            ctstyle = 0;
+        }
+        if (g_sh.last_gam_cpu_tstyle != ctstyle) {
+            g_sh.last_gam_cpu_tstyle = ctstyle;
+            lv_obj_set_style_text_color(g_sh.gam_cpu_temp,
+                                        (ctstyle == 2) ? p->warm : ((ctstyle == 1) ? p->ink : p->mute), 0);
         }
         set_label_if_diff(g_sh.gam_cpu_temp, buf);
 
         int cl = (int)(m->cpu_load + 0.5f);
         snprintf(buf, sizeof(buf), "%d %%", cl);
         set_label_if_diff(g_sh.gam_cpu_load, buf);
-        lv_bar_set_value(g_sh.gam_cpu_bar, cl, LV_ANIM_OFF);
-        lv_obj_set_style_bg_color(g_sh.gam_cpu_bar, (m->has_cpu_temp && m->cpu_temp >= warn_t) ? p->warm : p->acc, LV_PART_INDICATOR);
+        set_bar_if_diff(g_sh.gam_cpu_bar, cl);
+        int cbstyle = (m->has_cpu_temp && m->cpu_temp >= warn_t) ? 1 : 0;
+        if (g_sh.last_gam_cpu_bstyle != cbstyle) {
+            g_sh.last_gam_cpu_bstyle = cbstyle;
+            lv_obj_set_style_bg_color(g_sh.gam_cpu_bar, cbstyle ? p->warm : p->acc, LV_PART_INDICATOR);
+        }
 
         snprintf(buf, sizeof(buf), "RAM %.1f GB", m->ram_used_gb);
         set_label_if_diff(g_sh.gam_cpu_ram, buf);
@@ -2712,315 +3542,365 @@ static void update_live_views(const dp_metrics_t *m)
     uint32_t now_ms = lv_tick_get();
     char buf[128];
 
-    /* 1. Vista Musica + Copertina reale + Tinta adattiva + Volume integrato */
-    bool demo_cov_active = (g_sh.demo_mode && !g_sh.connected);
-    const lv_image_dsc_t *big_cov = dp_cover_get_big_dsc(
-        (m && m->valid && m->has_media) ? m->media_art_id : 0, demo_cov_active);
-
-    lv_color_t art_acc = (m && m->valid && m->has_media && m->has_media_art_rgb)
-                           ? dp_cover_adaptive_accent(m->media_art_rgb, p->mode)
-                           : p->acc;
-    lv_color_t art_on_acc = (m && m->valid && m->has_media && m->has_media_art_rgb)
-                              ? ((p->mode == DP_THEME_DARK)
-                                   ? lv_color_make(0x0A, 0x10, 0x18)
-                                   : lv_color_make(0xFF, 0xFF, 0xFF))
-                              : p->on_acc;
-
-    lv_obj_set_style_bg_color(g_sh.music_bar, art_acc, LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(g_sh.music_bar, art_acc, LV_PART_KNOB);
-    lv_obj_set_style_bg_color(g_sh.music_play_bg, art_acc, 0);
-    tint_img(g_sh.music_play_img, art_on_acc);
-
-    if (big_cov && m && m->valid && m->has_media) {
-        lv_obj_set_style_bg_opa(g_sh.music_art, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_shadow_color(g_sh.music_art, art_acc, 0);
-        lv_obj_set_style_shadow_width(g_sh.music_art, 36, 0);
-        lv_obj_set_style_shadow_ofs_y(g_sh.music_art, 10, 0);
-        lv_obj_set_style_shadow_opa(g_sh.music_art, (p->mode == DP_THEME_DARK) ? 115 : 68, 0);
-        lv_image_set_src(g_sh.music_art_img, big_cov);
-        lv_obj_set_style_image_recolor_opa(g_sh.music_art_img, LV_OPA_TRANSP, 0);
-    } else {
-        lv_obj_set_style_bg_color(g_sh.music_art, p->acc_soft, 0);
-        lv_obj_set_style_bg_opa(g_sh.music_art, p->acc_soft_opa, 0);
-        lv_obj_set_style_shadow_opa(g_sh.music_art, LV_OPA_TRANSP, 0);
-        lv_image_set_src(g_sh.music_art_img, &ic_dock_music);
-        tint_img(g_sh.music_art_img, art_acc);
-    }
-
-    if (m && m->valid && m->has_media) {
-        if (m->media_app[0]) {
-            char up_app[32];
-            to_upper_ascii(m->media_app, up_app, sizeof(up_app));
-            snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_MUSIC_PLAYING_HDR), up_app);
-        } else {
-            snprintf(buf, sizeof(buf), "%s", dp_tr(STR_MUSIC_PLAYING_HDR));
-        }
-        set_label_if_diff(g_sh.music_hdr, buf);
-        set_label_if_diff(g_sh.music_title, m->media_title[0] ? m->media_title : dp_tr(STR_MUSIC_IDLE_TITLE));
-        set_label_if_diff(g_sh.music_artist, m->media_artist[0] ? m->media_artist : "—");
-        lv_image_set_src(g_sh.music_play_img, m->media_playing ? &ic_media_pause : &ic_media_play);
-
-        bool seek_locked = lv_obj_has_state(g_sh.music_bar, LV_STATE_PRESSED) ||
-                           now_ms < g_sh.music_seek_lock_ms;
-        if (!seek_locked) {
-            int permille = (m->media_dur_s > 0) ? (m->media_pos_s * 1000 / m->media_dur_s) : 0;
-            if (permille < 0) permille = 0;
-            if (permille > 1000) permille = 1000;
-            lv_slider_set_value(g_sh.music_bar, permille, LV_ANIM_OFF);
-
-            format_mmss(m->media_pos_s, buf, sizeof(buf));
-            set_label_if_diff(g_sh.music_t_cur, buf);
-            if (m->media_dur_s > 0) {
-                int rem = m->media_dur_s - m->media_pos_s;
-                if (rem < 0) rem = 0;
-                char rem_s[24];
-                format_mmss(rem, rem_s, sizeof(rem_s));
-                snprintf(buf, sizeof(buf), "−%s", rem_s);
-            } else {
-                snprintf(buf, sizeof(buf), "0:00");
-            }
-            set_label_if_diff(g_sh.music_t_end, buf);
-        }
-    } else {
-        set_label_if_diff(g_sh.music_hdr, dp_tr(STR_MUSIC_PLAYING_HDR));
-        set_label_if_diff(g_sh.music_title, dp_tr(STR_MUSIC_IDLE_TITLE));
-        set_label_if_diff(g_sh.music_artist, dp_tr(STR_MUSIC_IDLE_ARTIST));
-        lv_image_set_src(g_sh.music_play_img, &ic_media_play);
-        lv_slider_set_value(g_sh.music_bar, 0, LV_ANIM_OFF);
-        set_label_if_diff(g_sh.music_t_cur, "0:00");
-        set_label_if_diff(g_sh.music_t_end, "0:00");
-    }
-
-    if (m && m->valid && m->has_media_vol) {
-        if (m->media_vol_id[0]) {
-            snprintf(g_sh.music_vol_id, sizeof(g_sh.music_vol_id), "%s", m->media_vol_id);
-        }
-        const char *vname = m->media_vol_name[0] ? m->media_vol_name : "Master";
-        char up_v[32];
-        to_upper_ascii(vname, up_v, sizeof(up_v));
-        snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_VOL_PREFIX), up_v);
-        set_label_if_diff(g_sh.music_vol_hdr, buf);
-
-        if (!lv_obj_has_state(g_sh.music_vol_slider, LV_STATE_PRESSED) &&
-            now_ms >= g_sh.music_vol_lock_ms) {
-            g_sh.music_vol_cur = m->media_vol;
-            lv_slider_set_value(g_sh.music_vol_slider, m->media_vol, LV_ANIM_OFF);
-            snprintf(buf, sizeof(buf), "%d", m->media_vol);
-            set_label_if_diff(g_sh.music_vol_val, buf);
-            if (g_sh.music_vol_muted != m->media_mute) {
-                g_sh.music_vol_muted = m->media_mute;
-                refresh_music_vol_style(p);
-            }
-        }
-    }
-
-    /* 2. Vista Meteo dettagliato + sincronizzazione nome citta' in Settings */
+    /* Citta' in Settings aggiornata sempre o su apertura Settings */
     const char *city = (m && m->valid && m->has_weather && m->weather_city[0])
                          ? m->weather_city
                          : dp_settings_city_name(cfg->city_idx);
     set_label_if_diff(g_sh.set_lbl_city_val, city);
 
-    char up_city[40];
-    to_upper_ascii(city, up_city, sizeof(up_city));
-    snprintf(buf, sizeof(buf), "%s · %s", up_city, dp_tr(STR_WEATHER_NOW));
-    set_label_if_diff(g_sh.weather_hdr, buf);
+    /* 1. Vista Musica + Copertina reale + Tinta adattiva + Volume integrato */
+    if (g_sh.active_screen == DP_SCREEN_MUSIC) {
+        bool demo_cov_active = (g_sh.demo_mode && !g_sh.connected);
+        const lv_image_dsc_t *big_cov = dp_cover_get_big_dsc(
+            (m && m->valid && m->has_media) ? m->media_art_id : 0, demo_cov_active);
 
-    set_label_if_diff(g_sh.weather_tile_hdrs[0], (cfg->lang == DP_LANG_EN) ? "HUMIDITY" : "UMIDITÀ");
-    set_label_if_diff(g_sh.weather_tile_hdrs[1], (cfg->lang == DP_LANG_EN) ? "WIND" : "VENTO");
-    set_label_if_diff(g_sh.weather_tile_hdrs[2], dp_tr(STR_WEATHER_RAIN));
-    set_label_if_diff(g_sh.weather_tile_hdrs[3], dp_tr(STR_WEATHER_SUN));
+        lv_color_t art_acc = (m && m->valid && m->has_media && m->has_media_art_rgb)
+                               ? dp_cover_adaptive_accent(m->media_art_rgb, p->mode)
+                               : p->acc;
+        lv_color_t art_on_acc = (m && m->valid && m->has_media && m->has_media_art_rgb)
+                                  ? ((p->mode == DP_THEME_DARK)
+                                       ? lv_color_make(0x0A, 0x10, 0x18)
+                                       : lv_color_make(0xFF, 0xFF, 0xFF))
+                                  : p->on_acc;
 
-    if (m && m->valid && m->has_weather) {
-        snprintf(buf, sizeof(buf), "%.0f°", m->weather_temp);
-        set_label_if_diff(g_sh.weather_temp, buf);
-        lv_image_set_src(g_sh.weather_icon, weather_icon_for(m->weather_code, m->weather_is_night, true));
-        tint_img(g_sh.weather_icon, p->acc);
-        set_label_if_diff(g_sh.weather_desc, dp_wmo_desc(m->weather_code));
+        uint32_t art_acc_u32 = color_to_u32(art_acc);
+        int cov_mode = (big_cov && m && m->valid && m->has_media) ? 1 : 0;
+        bool acc_chg = !g_sh.last_music_acc_valid || (g_sh.last_music_acc_u32 != art_acc_u32) ||
+                       (g_sh.last_music_theme != p->mode);
 
-        float feels = m->has_weather_feels ? m->weather_feels : m->weather_temp;
-        snprintf(buf, sizeof(buf), "%s %.0f° · Min %.0f° · Max %.0f°",
-                 dp_tr(STR_WEATHER_FEELS), feels, m->weather_lo, m->weather_hi);
-        set_label_if_diff(g_sh.weather_sub, buf);
-
-        snprintf(buf, sizeof(buf), "%d%%", m->weather_hum);
-        set_label_if_diff(g_sh.weather_tile_vals[0], buf);
-        if (m->weather_wind_dir[0]) {
-            snprintf(buf, sizeof(buf), "%.0f km/h %s", m->weather_wind_kmh, m->weather_wind_dir);
-        } else {
-            snprintf(buf, sizeof(buf), "%.0f km/h", m->weather_wind_kmh);
+        if (acc_chg) {
+            lv_obj_set_style_bg_color(g_sh.music_bar, art_acc, LV_PART_INDICATOR);
+            lv_obj_set_style_bg_color(g_sh.music_bar, art_acc, LV_PART_KNOB);
+            lv_obj_set_style_bg_color(g_sh.music_play_bg, art_acc, 0);
+            tint_img(g_sh.music_play_img, art_on_acc);
         }
-        set_label_if_diff(g_sh.weather_tile_vals[1], buf);
-        snprintf(buf, sizeof(buf), "%d%%", m->weather_precip_pct);
-        set_label_if_diff(g_sh.weather_tile_vals[2], buf);
-        if (m->weather_sunrise[0] && m->weather_sunset[0]) {
-            snprintf(buf, sizeof(buf), "%s ·\n%s", m->weather_sunrise, m->weather_sunset);
-        } else {
-            snprintf(buf, sizeof(buf), "—");
-        }
-        set_label_if_diff(g_sh.weather_tile_vals[3], buf);
 
-        for (int i = 0; i < DP_WEATHER_MAX_HOURS; i++) {
-            if (i < m->weather_hours_cnt) {
-                if (i == 0) {
-                    set_label_if_diff(g_sh.weather_hr_time[i], dp_tr(STR_WEATHER_NOW_SLOT));
-                } else {
-                    snprintf(buf, sizeof(buf), "%02d", m->weather_hours[i].hour);
-                    set_label_if_diff(g_sh.weather_hr_time[i], buf);
-                }
-                lv_image_set_src(g_sh.weather_hr_icon[i],
-                                 weather_icon_for(m->weather_hours[i].code, m->weather_hours[i].night, false));
-                tint_img(g_sh.weather_hr_icon[i], (m->weather_hours[i].code <= 1 && !m->weather_hours[i].night) ? p->warm : p->acc);
-                snprintf(buf, sizeof(buf), "%d°", m->weather_hours[i].temp);
-                set_label_if_diff(g_sh.weather_hr_temp[i], buf);
-            } else {
-                set_label_if_diff(g_sh.weather_hr_time[i], "—");
-                set_label_if_diff(g_sh.weather_hr_temp[i], "—");
+        if (cov_mode == 1) {
+            if (g_sh.last_music_cov_mode != 1 || g_sh.last_music_cov_src != big_cov || acc_chg) {
+                lv_obj_set_style_bg_opa(g_sh.music_art, LV_OPA_TRANSP, 0);
+                lv_obj_set_style_shadow_color(g_sh.music_art, art_acc, 0);
+                lv_obj_set_style_shadow_width(g_sh.music_art, 36, 0);
+                lv_obj_set_style_shadow_ofs_y(g_sh.music_art, 10, 0);
+                lv_obj_set_style_shadow_opa(g_sh.music_art, (p->mode == DP_THEME_DARK) ? 115 : 68, 0);
+                set_img_if_diff(g_sh.music_art_img, big_cov);
+                lv_obj_set_style_image_recolor_opa(g_sh.music_art_img, LV_OPA_TRANSP, 0);
+                g_sh.last_music_cov_mode = 1;
+                g_sh.last_music_cov_src  = big_cov;
+            }
+        } else {
+            if (g_sh.last_music_cov_mode != 0 || acc_chg) {
+                lv_obj_set_style_bg_color(g_sh.music_art, p->acc_soft, 0);
+                lv_obj_set_style_bg_opa(g_sh.music_art, p->acc_soft_opa, 0);
+                lv_obj_set_style_shadow_opa(g_sh.music_art, LV_OPA_TRANSP, 0);
+                set_img_if_diff(g_sh.music_art_img, &ic_dock_music);
+                tint_img(g_sh.music_art_img, art_acc);
+                g_sh.last_music_cov_mode = 0;
+                g_sh.last_music_cov_src  = &ic_dock_music;
             }
         }
+        g_sh.last_music_acc_valid = true;
+        g_sh.last_music_acc_u32   = art_acc_u32;
+        g_sh.last_music_theme     = p->mode;
 
-        int min_5d = 100, max_5d = -100;
-        for (int i = 0; i < m->weather_days_cnt; i++) {
-            if (m->weather_d_lo[i] < min_5d) min_5d = m->weather_d_lo[i];
-            if (m->weather_d_hi[i] > max_5d) max_5d = m->weather_d_hi[i];
-        }
-        int span_5d = max_5d - min_5d;
-        if (span_5d < 1) span_5d = 1;
-
-        for (int i = 0; i < DP_WEATHER_MAX_DAYS; i++) {
-            if (i < m->weather_days_cnt) {
-                set_label_if_diff(g_sh.weather_day_lbls[i], dp_wday_short(m->weather_d_wday[i]));
-                lv_image_set_src(g_sh.weather_day_icons[i],
-                                 weather_icon_for(m->weather_d_code[i], false, false));
-                tint_img(g_sh.weather_day_icons[i], (m->weather_d_code[i] <= 1) ? p->warm : p->acc);
-                snprintf(buf, sizeof(buf), "%d°", m->weather_d_lo[i]);
-                set_label_if_diff(g_sh.weather_day_los[i], buf);
-                snprintf(buf, sizeof(buf), "%d°", m->weather_d_hi[i]);
-                set_label_if_diff(g_sh.weather_day_his[i], buf);
-
-                int32_t bar_w = 174;
-                int32_t bx = ((m->weather_d_lo[i] - min_5d) * bar_w) / span_5d;
-                int32_t bw = ((m->weather_d_hi[i] - m->weather_d_lo[i]) * bar_w) / span_5d;
-                if (bw < 18) bw = 18;
-                if (bx + bw > bar_w) bx = bar_w - bw;
-                if (bx < 0) bx = 0;
-                lv_obj_remove_flag(g_sh.weather_day_bar_bg[i], LV_OBJ_FLAG_HIDDEN);
-                lv_obj_set_pos(g_sh.weather_day_bar_fg[i], bx, 0);
-                lv_obj_set_width(g_sh.weather_day_bar_fg[i], bw);
-
-                if (m->weather_d_pop[i] >= 10) {
-                    snprintf(buf, sizeof(buf), "%d%%", m->weather_d_pop[i]);
-                } else {
-                    buf[0] = '\0';
-                }
-                set_label_if_diff(g_sh.weather_day_pops[i], buf);
+        if (m && m->valid && m->has_media) {
+            if (m->media_app[0]) {
+                char up_app[32];
+                to_upper_ascii(m->media_app, up_app, sizeof(up_app));
+                snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_MUSIC_PLAYING_HDR), up_app);
             } else {
-                set_label_if_diff(g_sh.weather_day_lbls[i], "—");
-                set_label_if_diff(g_sh.weather_day_los[i], "");
-                set_label_if_diff(g_sh.weather_day_his[i], "");
-                set_label_if_diff(g_sh.weather_day_pops[i], "");
-                lv_obj_add_flag(g_sh.weather_day_bar_bg[i], LV_OBJ_FLAG_HIDDEN);
+                snprintf(buf, sizeof(buf), "%s", dp_tr(STR_MUSIC_PLAYING_HDR));
+            }
+            set_label_if_diff(g_sh.music_hdr, buf);
+            set_label_if_diff(g_sh.music_title, m->media_title[0] ? m->media_title : dp_tr(STR_MUSIC_IDLE_TITLE));
+            set_label_if_diff(g_sh.music_artist, m->media_artist[0] ? m->media_artist : "—");
+            set_img_if_diff(g_sh.music_play_img, m->media_playing ? &ic_media_pause : &ic_media_play);
+
+            bool seek_locked = lv_obj_has_state(g_sh.music_bar, LV_STATE_PRESSED) ||
+                               now_ms < g_sh.music_seek_lock_ms;
+            if (!seek_locked) {
+                int permille = (m->media_dur_s > 0) ? (m->media_pos_s * 1000 / m->media_dur_s) : 0;
+                if (permille < 0) permille = 0;
+                if (permille > 1000) permille = 1000;
+                set_slider_if_diff(g_sh.music_bar, permille);
+
+                format_mmss(m->media_pos_s, buf, sizeof(buf));
+                set_label_if_diff(g_sh.music_t_cur, buf);
+                if (m->media_dur_s > 0) {
+                    int rem = m->media_dur_s - m->media_pos_s;
+                    if (rem < 0) rem = 0;
+                    char rem_s[24];
+                    format_mmss(rem, rem_s, sizeof(rem_s));
+                    snprintf(buf, sizeof(buf), "−%s", rem_s);
+                } else {
+                    snprintf(buf, sizeof(buf), "0:00");
+                }
+                set_label_if_diff(g_sh.music_t_end, buf);
+            }
+        } else {
+            set_label_if_diff(g_sh.music_hdr, dp_tr(STR_MUSIC_PLAYING_HDR));
+            set_label_if_diff(g_sh.music_title, dp_tr(STR_MUSIC_IDLE_TITLE));
+            set_label_if_diff(g_sh.music_artist, dp_tr(STR_MUSIC_IDLE_ARTIST));
+            set_img_if_diff(g_sh.music_play_img, &ic_media_play);
+            set_slider_if_diff(g_sh.music_bar, 0);
+            set_label_if_diff(g_sh.music_t_cur, "0:00");
+            set_label_if_diff(g_sh.music_t_end, "0:00");
+        }
+
+        if (m && m->valid && m->has_media_vol) {
+            if (m->media_vol_id[0]) {
+                snprintf(g_sh.music_vol_id, sizeof(g_sh.music_vol_id), "%s", m->media_vol_id);
+            }
+            const char *vname = m->media_vol_name[0] ? m->media_vol_name : "Master";
+            char up_v[32];
+            to_upper_ascii(vname, up_v, sizeof(up_v));
+            snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_VOL_PREFIX), up_v);
+            set_label_if_diff(g_sh.music_vol_hdr, buf);
+
+            if (!lv_obj_has_state(g_sh.music_vol_slider, LV_STATE_PRESSED) &&
+                now_ms >= g_sh.music_vol_lock_ms) {
+                g_sh.music_vol_cur = m->media_vol;
+                set_slider_if_diff(g_sh.music_vol_slider, m->media_vol);
+                snprintf(buf, sizeof(buf), "%d", m->media_vol);
+                set_label_if_diff(g_sh.music_vol_val, buf);
+                if (g_sh.music_vol_muted != m->media_mute) {
+                    g_sh.music_vol_muted = m->media_mute;
+                    refresh_music_vol_style(p);
+                }
             }
         }
+        return;
+    }
+
+    /* 2. Vista Meteo dettagliato */
+    if (g_sh.active_screen == DP_SCREEN_WEATHER) {
+        char up_city[40];
+        to_upper_ascii(city, up_city, sizeof(up_city));
+        snprintf(buf, sizeof(buf), "%s · %s", up_city, dp_tr(STR_WEATHER_NOW));
+        set_label_if_diff(g_sh.weather_hdr, buf);
+
+        set_label_if_diff(g_sh.weather_tile_hdrs[0], (cfg->lang == DP_LANG_EN) ? "HUMIDITY" : "UMIDITÀ");
+        set_label_if_diff(g_sh.weather_tile_hdrs[1], (cfg->lang == DP_LANG_EN) ? "WIND" : "VENTO");
+        set_label_if_diff(g_sh.weather_tile_hdrs[2], dp_tr(STR_WEATHER_RAIN));
+        set_label_if_diff(g_sh.weather_tile_hdrs[3], dp_tr(STR_WEATHER_SUN));
+
+        if (m && m->valid && m->has_weather) {
+            snprintf(buf, sizeof(buf), "%.0f°", m->weather_temp);
+            set_label_if_diff(g_sh.weather_temp, buf);
+            set_img_if_diff(g_sh.weather_icon, weather_icon_for(m->weather_code, m->weather_is_night, true));
+            if (g_sh.last_wx_icon_tint != 1) {
+                g_sh.last_wx_icon_tint = 1;
+                tint_img(g_sh.weather_icon, p->acc);
+            }
+            set_label_if_diff(g_sh.weather_desc, dp_wmo_desc(m->weather_code));
+
+            float feels = m->has_weather_feels ? m->weather_feels : m->weather_temp;
+            snprintf(buf, sizeof(buf), "%s %.0f° · Min %.0f° · Max %.0f°",
+                     dp_tr(STR_WEATHER_FEELS), feels, m->weather_lo, m->weather_hi);
+            set_label_if_diff(g_sh.weather_sub, buf);
+
+            snprintf(buf, sizeof(buf), "%d%%", m->weather_hum);
+            set_label_if_diff(g_sh.weather_tile_vals[0], buf);
+            if (m->weather_wind_dir[0]) {
+                snprintf(buf, sizeof(buf), "%.0f km/h %s", m->weather_wind_kmh, m->weather_wind_dir);
+            } else {
+                snprintf(buf, sizeof(buf), "%.0f km/h", m->weather_wind_kmh);
+            }
+            set_label_if_diff(g_sh.weather_tile_vals[1], buf);
+            snprintf(buf, sizeof(buf), "%d%%", m->weather_precip_pct);
+            set_label_if_diff(g_sh.weather_tile_vals[2], buf);
+            if (m->weather_sunrise[0] && m->weather_sunset[0]) {
+                snprintf(buf, sizeof(buf), "%s ·\n%s", m->weather_sunrise, m->weather_sunset);
+            } else {
+                snprintf(buf, sizeof(buf), "—");
+            }
+            set_label_if_diff(g_sh.weather_tile_vals[3], buf);
+
+            for (int i = 0; i < DP_WEATHER_MAX_HOURS; i++) {
+                if (i < m->weather_hours_cnt) {
+                    if (i == 0) {
+                        set_label_if_diff(g_sh.weather_hr_time[i], dp_tr(STR_WEATHER_NOW_SLOT));
+                    } else {
+                        snprintf(buf, sizeof(buf), "%02d", m->weather_hours[i].hour);
+                        set_label_if_diff(g_sh.weather_hr_time[i], buf);
+                    }
+                    set_img_if_diff(g_sh.weather_hr_icon[i],
+                                    weather_icon_for(m->weather_hours[i].code, m->weather_hours[i].night, false));
+                    int8_t htint = (m->weather_hours[i].code <= 1 && !m->weather_hours[i].night) ? 1 : 0;
+                    if (g_sh.last_wx_hr_tint[i] != htint) {
+                        g_sh.last_wx_hr_tint[i] = htint;
+                        tint_img(g_sh.weather_hr_icon[i], htint ? p->warm : p->acc);
+                    }
+                    snprintf(buf, sizeof(buf), "%d°", m->weather_hours[i].temp);
+                    set_label_if_diff(g_sh.weather_hr_temp[i], buf);
+                } else {
+                    set_label_if_diff(g_sh.weather_hr_time[i], "—");
+                    set_label_if_diff(g_sh.weather_hr_temp[i], "—");
+                }
+            }
+
+            int min_5d = 100, max_5d = -100;
+            for (int i = 0; i < m->weather_days_cnt; i++) {
+                if (m->weather_d_lo[i] < min_5d) min_5d = m->weather_d_lo[i];
+                if (m->weather_d_hi[i] > max_5d) max_5d = m->weather_d_hi[i];
+            }
+            int span_5d = max_5d - min_5d;
+            if (span_5d < 1) span_5d = 1;
+
+            for (int i = 0; i < DP_WEATHER_MAX_DAYS; i++) {
+                if (i < m->weather_days_cnt) {
+                    set_label_if_diff(g_sh.weather_day_lbls[i], dp_wday_short(m->weather_d_wday[i]));
+                    set_img_if_diff(g_sh.weather_day_icons[i],
+                                    weather_icon_for(m->weather_d_code[i], false, false));
+                    int8_t dtint = (m->weather_d_code[i] <= 1) ? 1 : 0;
+                    if (g_sh.last_wx_day_tint[i] != dtint) {
+                        g_sh.last_wx_day_tint[i] = dtint;
+                        tint_img(g_sh.weather_day_icons[i], dtint ? p->warm : p->acc);
+                    }
+                    snprintf(buf, sizeof(buf), "%d°", m->weather_d_lo[i]);
+                    set_label_if_diff(g_sh.weather_day_los[i], buf);
+                    snprintf(buf, sizeof(buf), "%d°", m->weather_d_hi[i]);
+                    set_label_if_diff(g_sh.weather_day_his[i], buf);
+
+                    int32_t bar_w = 174;
+                    int32_t bx = ((m->weather_d_lo[i] - min_5d) * bar_w) / span_5d;
+                    int32_t bw = ((m->weather_d_hi[i] - m->weather_d_lo[i]) * bar_w) / span_5d;
+                    if (bw < 18) bw = 18;
+                    if (bx + bw > bar_w) bx = bar_w - bw;
+                    if (bx < 0) bx = 0;
+                    set_flag_if_diff(g_sh.weather_day_bar_bg[i], LV_OBJ_FLAG_HIDDEN, false);
+                    if (g_sh.last_wx_day_bx[i] != bx) {
+                        g_sh.last_wx_day_bx[i] = bx;
+                        lv_obj_set_pos(g_sh.weather_day_bar_fg[i], bx, 0);
+                    }
+                    if (g_sh.last_wx_day_bw[i] != bw) {
+                        g_sh.last_wx_day_bw[i] = bw;
+                        lv_obj_set_width(g_sh.weather_day_bar_fg[i], bw);
+                    }
+
+                    if (m->weather_d_pop[i] >= 10) {
+                        snprintf(buf, sizeof(buf), "%d%%", m->weather_d_pop[i]);
+                    } else {
+                        buf[0] = '\0';
+                    }
+                    set_label_if_diff(g_sh.weather_day_pops[i], buf);
+                } else {
+                    set_label_if_diff(g_sh.weather_day_lbls[i], "—");
+                    set_label_if_diff(g_sh.weather_day_los[i], "");
+                    set_label_if_diff(g_sh.weather_day_his[i], "");
+                    set_label_if_diff(g_sh.weather_day_pops[i], "");
+                    set_flag_if_diff(g_sh.weather_day_bar_bg[i], LV_OBJ_FLAG_HIDDEN, true);
+                }
+            }
+        }
+        return;
     }
 
     /* 3. Audio Deck dinamico (solo canali attivi, layout adattivo) */
-    int target_cnt = (m && m->valid && m->audio_cnt > 0) ? m->audio_cnt : 1;
-    if (target_cnt > DP_AUDIO_MAX_CH) target_cnt = DP_AUDIO_MAX_CH;
-    if (g_sh.audio_visible_cnt != target_cnt) {
-        layout_audio_cards(target_cnt);
-    }
+    if (g_sh.active_screen == DP_SCREEN_AUDIO) {
+        int target_cnt = (m && m->valid && m->audio_cnt > 0) ? m->audio_cnt : 1;
+        if (target_cnt > DP_AUDIO_MAX_CH) target_cnt = DP_AUDIO_MAX_CH;
+        if (g_sh.audio_visible_cnt != target_cnt) {
+            layout_audio_cards(target_cnt);
+        }
 
-    if (m && m->valid && m->audio_cnt > 0) {
-        for (int i = 0; i < DP_AUDIO_MAX_CH; i++) {
-            if (i < m->audio_cnt) {
-                const dp_audio_ch_t *ch = &m->audio_ch[i];
-                bool was_active = g_sh.audio_active[i];
-                bool was_muted  = g_sh.audio_muted[i];
+        if (m && m->valid && m->audio_cnt > 0) {
+            for (int i = 0; i < DP_AUDIO_MAX_CH; i++) {
+                if (i < m->audio_cnt) {
+                    const dp_audio_ch_t *ch = &m->audio_ch[i];
+                    bool was_active = g_sh.audio_active[i];
+                    bool was_muted  = g_sh.audio_muted[i];
 
-                g_sh.audio_active[i] = true;
-                snprintf(g_sh.audio_ids[i], sizeof(g_sh.audio_ids[i]), "%s", ch->id);
-                const char *cname = ch->name[0] ? ch->name : "App";
-                set_label_if_diff(g_sh.audio_names[i], cname);
-                char init_ch[2] = {(char)toupper((unsigned char)cname[0]), '\0'};
-                set_label_if_diff(g_sh.audio_badge_lbls[i], init_ch);
+                    g_sh.audio_active[i] = true;
+                    snprintf(g_sh.audio_ids[i], sizeof(g_sh.audio_ids[i]), "%s", ch->id);
+                    const char *cname = ch->name[0] ? ch->name : "App";
+                    set_label_if_diff(g_sh.audio_names[i], cname);
+                    char init_ch[2] = {(char)toupper((unsigned char)cname[0]), '\0'};
+                    set_label_if_diff(g_sh.audio_badge_lbls[i], init_ch);
 
-                if (!lv_obj_has_state(g_sh.audio_sliders[i], LV_STATE_PRESSED) &&
-                    now_ms >= g_sh.audio_lock_ms[i]) {
-                    lv_slider_set_value(g_sh.audio_sliders[i], ch->vol, LV_ANIM_OFF);
-                    g_sh.audio_muted[i] = ch->mute;
-                    if (ch->mute) {
-                        set_label_if_diff(g_sh.audio_vals[i], dp_tr(STR_AUDIO_MUTE_LBL));
-                    } else {
-                        snprintf(buf, sizeof(buf), "%d%%", ch->vol);
-                        set_label_if_diff(g_sh.audio_vals[i], buf);
+                    if (!lv_obj_has_state(g_sh.audio_sliders[i], LV_STATE_PRESSED) &&
+                        now_ms >= g_sh.audio_lock_ms[i]) {
+                        set_slider_if_diff(g_sh.audio_sliders[i], ch->vol);
+                        g_sh.audio_muted[i] = ch->mute;
+                        if (ch->mute) {
+                            set_label_if_diff(g_sh.audio_vals[i], dp_tr(STR_AUDIO_MUTE_LBL));
+                        } else {
+                            snprintf(buf, sizeof(buf), "%d%%", ch->vol);
+                            set_label_if_diff(g_sh.audio_vals[i], buf);
+                        }
                     }
-                }
 
-                if (!was_active || was_muted != g_sh.audio_muted[i]) {
-                    refresh_audio_channel_style(i, p);
+                    if (!was_active || was_muted != g_sh.audio_muted[i]) {
+                        refresh_audio_channel_style(i, p);
+                    }
+                } else {
+                    g_sh.audio_active[i] = false;
+                    g_sh.audio_ids[i][0] = '\0';
                 }
-            } else {
+            }
+        } else {
+            g_sh.audio_active[0] = true;
+            snprintf(g_sh.audio_ids[0], sizeof(g_sh.audio_ids[0]), "master");
+            set_label_if_diff(g_sh.audio_names[0], "Master");
+            set_label_if_diff(g_sh.audio_badge_lbls[0], "M");
+            for (int i = 1; i < DP_AUDIO_MAX_CH; i++) {
                 g_sh.audio_active[i] = false;
                 g_sh.audio_ids[i][0] = '\0';
             }
         }
-    } else {
-        g_sh.audio_active[0] = true;
-        snprintf(g_sh.audio_ids[0], sizeof(g_sh.audio_ids[0]), "master");
-        set_label_if_diff(g_sh.audio_names[0], "Master");
-        set_label_if_diff(g_sh.audio_badge_lbls[0], "M");
-        for (int i = 1; i < DP_AUDIO_MAX_CH; i++) {
-            g_sh.audio_active[i] = false;
-            g_sh.audio_ids[i][0] = '\0';
-        }
+        return;
     }
 
     /* 4. Shortcuts dinamici dal PC con icone A8 */
-    if (m && m->valid && m->shortcut_cnt > 0) {
-        for (int i = 0; i < DP_SHORTCUT_MAX && i < m->shortcut_cnt; i++) {
-            snprintf(g_sh.sc_ids[i], sizeof(g_sh.sc_ids[i]), "%s", m->shortcuts[i].id);
-            set_label_if_diff(g_sh.sc_titles[i], m->shortcuts[i].title);
-            set_label_if_diff(g_sh.sc_subs[i], m->shortcuts[i].sub);
-            bool icon_changed = strcmp(g_sh.sc_icon_names[i], m->shortcuts[i].icon) != 0 ||
-                                g_sh.sc_active[i] != m->shortcuts[i].active;
-            snprintf(g_sh.sc_icon_names[i], sizeof(g_sh.sc_icon_names[i]), "%s",
-                     m->shortcuts[i].icon[0] ? m->shortcuts[i].icon : "globe");
-            g_sh.sc_active[i] = m->shortcuts[i].active;
-            if (icon_changed) {
-                refresh_shortcut_tile_style(i, p);
+    if (g_sh.active_screen == DP_SCREEN_SHORTCUTS) {
+        if (m && m->valid && m->shortcut_cnt > 0) {
+            for (int i = 0; i < DP_SHORTCUT_MAX && i < m->shortcut_cnt; i++) {
+                snprintf(g_sh.sc_ids[i], sizeof(g_sh.sc_ids[i]), "%s", m->shortcuts[i].id);
+                set_label_if_diff(g_sh.sc_titles[i], m->shortcuts[i].title);
+                set_label_if_diff(g_sh.sc_subs[i], m->shortcuts[i].sub);
+                bool icon_changed = strcmp(g_sh.sc_icon_names[i], m->shortcuts[i].icon) != 0 ||
+                                    g_sh.sc_active[i] != m->shortcuts[i].active;
+                snprintf(g_sh.sc_icon_names[i], sizeof(g_sh.sc_icon_names[i]), "%s",
+                         m->shortcuts[i].icon[0] ? m->shortcuts[i].icon : "globe");
+                g_sh.sc_active[i] = m->shortcuts[i].active;
+                if (icon_changed) {
+                    refresh_shortcut_tile_style(i, p);
+                }
             }
         }
+        return;
     }
 
     /* 5. Riepilogo laterale dell'Orologio Ambient */
-    if (m && m->valid && m->has_weather) {
-        snprintf(buf, sizeof(buf), "%.0f°", m->weather_temp);
-        set_label_if_diff(g_sh.amb_wx_temp, buf);
-        lv_image_set_src(g_sh.amb_wx_icon, weather_icon_for(m->weather_code, m->weather_is_night, false));
-        snprintf(buf, sizeof(buf), "%s · min %.0f°", dp_wmo_desc(m->weather_code), m->weather_lo);
-        set_label_if_diff(g_sh.amb_wx_sub, buf);
-    } else {
-        set_label_if_diff(g_sh.amb_wx_temp, "—°");
-        set_label_if_diff(g_sh.amb_wx_sub, "—");
-    }
-    if (m && m->valid && m->has_media && m->media_title[0]) {
-        set_label_if_diff(g_sh.amb_med_title, m->media_title);
-        set_label_if_diff(g_sh.amb_med_artist, m->media_artist[0] ? m->media_artist : m->media_app);
-    } else {
-        set_label_if_diff(g_sh.amb_med_title, "—");
-        set_label_if_diff(g_sh.amb_med_artist, "");
-    }
-    if (m && m->valid) {
-        if (m->has_gpu && m->has_gpu_temp && m->has_cpu_temp) {
-            snprintf(buf, sizeof(buf), "CPU %.0f° · GPU %.0f°", m->cpu_temp, m->gpu_temp);
-        } else if (m->has_gpu && m->has_gpu_temp) {
-            snprintf(buf, sizeof(buf), "CPU %.0f%% · GPU %.0f°", m->cpu_load, m->gpu_temp);
+    if (g_sh.active_screen == DP_SCREEN_AMBIENT) {
+        if (m && m->valid && m->has_weather) {
+            snprintf(buf, sizeof(buf), "%.0f°", m->weather_temp);
+            set_label_if_diff(g_sh.amb_wx_temp, buf);
+            set_img_if_diff(g_sh.amb_wx_icon, weather_icon_for(m->weather_code, m->weather_is_night, false));
+            snprintf(buf, sizeof(buf), "%s · min %.0f°", dp_wmo_desc(m->weather_code), m->weather_lo);
+            set_label_if_diff(g_sh.amb_wx_sub, buf);
         } else {
-            snprintf(buf, sizeof(buf), "CPU %.0f%% · RAM %.0f%%", m->cpu_load, m->ram_used_pct);
+            set_label_if_diff(g_sh.amb_wx_temp, "—°");
+            set_label_if_diff(g_sh.amb_wx_sub, "—");
         }
-        set_label_if_diff(g_sh.amb_pc_val, buf);
-    } else {
-        set_label_if_diff(g_sh.amb_pc_val, "—");
+        if (m && m->valid && m->has_media && m->media_title[0]) {
+            set_label_if_diff(g_sh.amb_med_title, m->media_title);
+            set_label_if_diff(g_sh.amb_med_artist, m->media_artist[0] ? m->media_artist : m->media_app);
+        } else {
+            set_label_if_diff(g_sh.amb_med_title, "—");
+            set_label_if_diff(g_sh.amb_med_artist, "");
+        }
+        if (m && m->valid) {
+            if (m->has_gpu && m->has_gpu_temp && m->has_cpu_temp) {
+                snprintf(buf, sizeof(buf), "CPU %.0f° · GPU %.0f°", m->cpu_temp, m->gpu_temp);
+            } else if (m->has_gpu && m->has_gpu_temp) {
+                snprintf(buf, sizeof(buf), "CPU %.0f%% · GPU %.0f°", m->cpu_load, m->gpu_temp);
+            } else {
+                snprintf(buf, sizeof(buf), "CPU %.0f%% · RAM %.0f%%", m->cpu_load, m->ram_used_pct);
+            }
+            set_label_if_diff(g_sh.amb_pc_val, buf);
+        } else {
+            set_label_if_diff(g_sh.amb_pc_val, "—");
+        }
     }
 }
 
@@ -3038,7 +3918,7 @@ static void refresh_diagnostics_labels(void)
                      ? "Target: Win32 Simulator · 800×480 (LVGL 9.2)"
                      : "Target: Simulatore Win32 · 800×480 (LVGL 9.2)");
     }
-    lv_label_set_text(g_sh.set_lbl_diag1, b1);
+    set_label_if_diff(g_sh.set_lbl_diag1, b1);
 
     const char *tok_tag = cfg->lan_token[0] ? " · Token ON" : "";
     if (g_sh.connected && g_sh.last_metrics.host[0]) {
@@ -3054,7 +3934,7 @@ static void refresh_diagnostics_labels(void)
                      : "TCP/UDP :7777 In attesa · desk_panel.cfg%s",
                  tok_tag);
     }
-    lv_label_set_text(g_sh.set_lbl_diag2, b2);
+    set_label_if_diff(g_sh.set_lbl_diag2, b2);
 }
 
 static void refresh_dock_theme(const dp_palette_t *p)
@@ -3326,7 +4206,7 @@ static void refresh_secondary_views_theme(const dp_palette_t *p)
             lv_obj_set_style_text_color(g_sh.det_proc_names[i], p->ink, 0);
             lv_obj_set_style_text_color(g_sh.det_proc_vals[i], p->acc, 0);
         }
-        refresh_detail_view();
+        refresh_detail_view(true);
     }
 
     /* Gaming + RivaTuner */
@@ -3371,8 +4251,9 @@ static void refresh_secondary_views_theme(const dp_palette_t *p)
         lv_obj_set_style_text_color(g_sh.gam_cpu_ping, p->ink, 0);
         lv_obj_set_style_bg_color(g_sh.gam_cpu_bar, p->line_color, LV_PART_MAIN);
         lv_obj_set_style_bg_opa(g_sh.gam_cpu_bar, p->line_opa, LV_PART_MAIN);
-        refresh_gaming_view();
+        refresh_gaming_view(true);
     }
+    reset_shell_view_caches();
 }
 
 static void update_clocks_now(void)
@@ -3433,22 +4314,31 @@ static void refresh_all_i18n(void)
     lv_label_set_text(g_sh.set_lbl_flip,         dp_tr(STR_SET_FLIP_180));
 
     if (g_sh.det_back_lbl) {
-        lv_label_set_text(g_sh.det_back_lbl, dp_tr(STR_BACK_SHORT));
-        lv_label_set_text(g_sh.det_leg_lbl1, dp_tr(STR_DETAIL_LOAD_LEG));
-        lv_label_set_text(g_sh.det_leg_lbl2, dp_tr(STR_DETAIL_TEMP_LEG));
-        lv_label_set_text(g_sh.det_proc_hdr, dp_tr(STR_DETAIL_PROCS_HDR));
-        refresh_detail_view();
+        set_label_if_diff(g_sh.det_back_lbl, dp_tr(STR_BACK_SHORT));
+        set_label_if_diff(g_sh.det_leg_lbl1, dp_tr(STR_DETAIL_LOAD_LEG));
+        set_label_if_diff(g_sh.det_leg_lbl2, dp_tr(STR_DETAIL_TEMP_LEG));
+        set_label_if_diff(g_sh.det_proc_hdr, dp_tr(STR_DETAIL_PROCS_HDR));
+        refresh_detail_view(true);
     }
     if (g_sh.gam_left_card) {
-        lv_label_set_text(g_sh.gam_stat_hdr[0], dp_tr(STR_GAMING_LOW1));
-        lv_label_set_text(g_sh.gam_stat_hdr[2], dp_tr(STR_GAMING_FRAMETIME));
-        lv_label_set_text(g_sh.gam_chart_hdr, dp_tr(STR_GAMING_CHART_HDR));
-        refresh_gaming_view();
+        set_label_if_diff(g_sh.gam_stat_hdr[0], dp_tr(STR_GAMING_LOW1));
+        set_label_if_diff(g_sh.gam_stat_hdr[2], dp_tr(STR_GAMING_FRAMETIME));
+        set_label_if_diff(g_sh.gam_chart_hdr, dp_tr(STR_GAMING_CHART_HDR));
+        refresh_gaming_view(true);
+    }
+    if (g_sh.gsum_card && !lv_obj_has_flag(g_sh.gsum_card, LV_OBJ_FLAG_HIDDEN)) {
+        refresh_gaming_summary_view();
+    }
+    if (g_sh.ntf_visible && g_sh.ntf_card) {
+        refresh_notify_banner_view();
     }
 
     update_clocks_now();
-    update_live_views(&g_sh.last_metrics);
-    dp_ui_home_update_metrics(&g_sh.last_metrics, g_sh.connected, g_sh.demo_mode && !g_sh.connected);
+    if (g_sh.active_screen == DP_SCREEN_HOME) {
+        dp_ui_home_update_metrics(&g_sh.last_metrics, home_is_live(), home_is_demo());
+    } else {
+        update_live_views(&g_sh.last_metrics);
+    }
 }
 
 static void apply_current_theme(void)
@@ -3457,12 +4347,25 @@ static void apply_current_theme(void)
     bool is_ambient = (g_sh.active_screen == DP_SCREEN_AMBIENT);
     dp_theme_mode_t bg_mode = is_ambient ? DP_THEME_DARK : p->mode;
 
-    lv_image_set_src(g_sh.bg_img, dp_theme_bg_image(bg_mode));
+    set_img_if_diff(g_sh.bg_img, dp_theme_bg_image(bg_mode));
     dp_ui_home_apply_theme(p);
     refresh_secondary_views_theme(p);
     refresh_dock_theme(p);
-    dp_ui_home_update_metrics(&g_sh.last_metrics, g_sh.connected, g_sh.demo_mode && !g_sh.connected);
-    update_live_views(&g_sh.last_metrics);
+    if (g_sh.gsum_card && !lv_obj_has_flag(g_sh.gsum_card, LV_OBJ_FLAG_HIDDEN)) {
+        refresh_gaming_summary_view();
+    }
+    if (g_sh.ntf_visible && g_sh.ntf_card) {
+        refresh_notify_banner_view();
+    }
+    if (g_sh.active_screen == DP_SCREEN_HOME) {
+        dp_ui_home_update_metrics(&g_sh.last_metrics, home_is_live(), home_is_demo());
+    } else if (g_sh.active_screen == DP_SCREEN_DETAIL) {
+        refresh_detail_view(true);
+    } else if (g_sh.active_screen == DP_SCREEN_GAMING) {
+        refresh_gaming_view(true);
+    } else {
+        update_live_views(&g_sh.last_metrics);
+    }
 }
 
 static void generate_demo_sample(dp_metrics_t *m)
@@ -3728,9 +4631,20 @@ static void apply_remote_board_cfg(const dp_board_cfg_cmd_t *c)
     if (c->has_gaming_fps_window) {
         cfg->gaming_fps_window = c->gaming_fps_window;
     }
+    if (c->has_gaming_summary) {
+        cfg->gaming_summary = c->gaming_summary;
+        if (!cfg->gaming_summary) {
+            hide_gaming_summary();
+        }
+    }
     if (c->has_lan_token) {
         snprintf(cfg->lan_token, sizeof(cfg->lan_token), "%s", c->lan_token);
         dp_net_rx_set_token(cfg->lan_token);
+    }
+    if (c->has_primary_pc) {
+        snprintf(cfg->primary_pc, sizeof(cfg->primary_pc), "%s", c->primary_pc);
+        dp_net_rx_set_primary_pc(cfg->primary_pc);
+        dp_net_rx_poll_multi(&g_sh.multi_state);
     }
     if (c->has_power_cmd) {
         if (c->power_cmd == 0) {
@@ -3813,10 +4727,24 @@ static void ui_tick_timer_cb(lv_timer_t *timer)
         now_ms >= g_sh.osd_hide_ms) {
         lv_obj_add_flag(g_sh.osd_pill, LV_OBJ_FLAG_HIDDEN);
     }
+    if (g_sh.gsum_card && !lv_obj_has_flag(g_sh.gsum_card, LV_OBJ_FLAG_HIDDEN) &&
+        now_ms >= g_sh.gsum_hide_ms) {
+        hide_gaming_summary();
+    }
+    if (g_sh.ntf_visible && now_ms >= g_sh.ntf_hide_ms) {
+        dismiss_notify_banner(true);
+    }
 
     dp_board_cfg_cmd_t rcfg;
     if (dp_net_rx_poll_cfg_cmd(&rcfg)) {
         apply_remote_board_cfg(&rcfg);
+    }
+
+    dp_net_rx_poll_multi(&g_sh.multi_state);
+    if (g_sh.multi_state.connected_count > 0) {
+        dp_ui_home_set_pc_count(g_sh.multi_state.connected_count);
+    } else if (!g_sh.demo_two_pc) {
+        dp_ui_home_set_pc_count(0);
     }
 
     dp_metrics_t incoming;
@@ -3824,11 +4752,31 @@ static void ui_tick_timer_cb(lv_timer_t *timer)
     bool just_conn = false;
     bool got = dp_net_rx_poll(&incoming, &conn, &just_conn);
 
-    if (just_conn) {
+    bool hosts_or_gaming_changed = (g_sh.multi_state.connected_count != g_sh.prev_multi_count);
+    for (int i = 0; i < DP_MAX_AGENTS; i++) {
+        if (strcmp(g_sh.multi_state.slot_hosts[i], g_sh.prev_slot_hosts[i]) != 0 ||
+            g_sh.multi_state.slot_gaming[i] != g_sh.prev_slot_gaming[i]) {
+            hosts_or_gaming_changed = true;
+        }
+        snprintf(g_sh.prev_slot_hosts[i], sizeof(g_sh.prev_slot_hosts[i]),
+                 "%s", g_sh.multi_state.slot_hosts[i]);
+        g_sh.prev_slot_gaming[i] = g_sh.multi_state.slot_gaming[i];
+    }
+    g_sh.prev_multi_count = g_sh.multi_state.connected_count;
+
+    bool any_conn_event = just_conn ||
+                          g_sh.multi_state.slot_just_connected[0] ||
+                          g_sh.multi_state.slot_just_connected[1] ||
+                          g_sh.multi_state.active_changed;
+    if (any_conn_event || hosts_or_gaming_changed) {
         sync_agent_params();
+    }
+    if (any_conn_event) {
         send_board_diag_now();
         g_sh.last_diag_tx_ms = now_ms;
-        if (g_sh.active_screen == DP_SCREEN_DETAIL) {
+        if (g_sh.multi_state.active_changed) {
+            sync_detail_slots_if_open();
+        } else if (g_sh.active_screen == DP_SCREEN_DETAIL) {
             send_detail_cmd(true, g_sh.det_is_gpu);
         }
     }
@@ -3862,39 +4810,70 @@ static void ui_tick_timer_cb(lv_timer_t *timer)
             g_sh.prev_gaming_active = cur_gam;
             update_effective_brightness();
         }
+        int prev_sum_id = (strcmp(g_sh.last_summary_host, incoming.host) == 0) ? g_sh.last_summary_id : 0;
+        if (dp_gaming_summary_should_show(prev_sum_id, &incoming.gaming_summary,
+                                          dp_settings_get()->gaming_summary)) {
+            g_sh.last_summary_id = incoming.gaming_summary.id;
+            snprintf(g_sh.last_summary_host, sizeof(g_sh.last_summary_host), "%s", incoming.host);
+            if (!g_sh.screen_blackout && g_sh.active_screen != DP_SCREEN_AMBIENT) {
+                show_gaming_summary(&incoming.gaming_summary);
+            }
+        }
+        if (incoming.notify.valid && !g_sh.screen_blackout) {
+            if (dp_notify_queue_push(&g_sh.notify_q, &incoming.notify) && !g_sh.ntf_visible) {
+                show_next_notify();
+            } else if (g_sh.ntf_visible) {
+                refresh_notify_banner_view();
+            }
+        }
 
         dp_cover_sync_ui(incoming.has_media ? incoming.media_art_id : 0, false);
         push_history_sample(&g_sh.last_metrics);
-        dp_ui_home_update_metrics(&g_sh.last_metrics, true, false);
-        update_live_views(&g_sh.last_metrics);
-        if (g_sh.active_screen == DP_SCREEN_DETAIL) {
-            refresh_detail_view();
+        if (g_sh.active_screen == DP_SCREEN_HOME) {
+            dp_ui_home_update_metrics(&g_sh.last_metrics, true, false);
+        } else if (g_sh.active_screen == DP_SCREEN_DETAIL) {
+            refresh_detail_view(false);
         } else if (g_sh.active_screen == DP_SCREEN_GAMING) {
-            refresh_gaming_view();
+            refresh_gaming_view(false);
+        } else {
+            update_live_views(&g_sh.last_metrics);
         }
-        refresh_diagnostics_labels();
     } else if (conn != g_sh.connected) {
         g_sh.connected = conn;
         g_sh.prev_gaming_active = false;
         dp_cover_sync_ui(0, g_sh.demo_mode && !conn);
-        dp_ui_home_update_metrics(&g_sh.last_metrics, conn, g_sh.demo_mode && !conn);
-        update_live_views(&g_sh.last_metrics);
-        refresh_diagnostics_labels();
+        if (g_sh.active_screen == DP_SCREEN_HOME) {
+            dp_ui_home_update_metrics(&g_sh.last_metrics, home_is_live(), home_is_demo());
+        } else if (g_sh.active_screen == DP_SCREEN_SETTINGS) {
+            refresh_diagnostics_labels();
+        } else {
+            update_live_views(&g_sh.last_metrics);
+        }
     } else if (!conn && g_sh.demo_mode) {
         static uint32_t last_demo_ms = 0;
         if (now_ms - last_demo_ms >= 500) {
             last_demo_ms = now_ms;
             generate_demo_sample(&g_sh.last_metrics);
+            if (g_sh.demo_two_pc) {
+                snprintf(g_sh.last_metrics.host, sizeof(g_sh.last_metrics.host), "DESKTOP-PRO");
+            }
             dp_cover_sync_ui(0, true);
             push_history_sample(&g_sh.last_metrics);
-            dp_ui_home_update_metrics(&g_sh.last_metrics, false, true);
-            update_live_views(&g_sh.last_metrics);
-            if (g_sh.active_screen == DP_SCREEN_DETAIL) {
-                refresh_detail_view();
+            if (g_sh.active_screen == DP_SCREEN_HOME) {
+                dp_ui_home_update_metrics(&g_sh.last_metrics, home_is_live(), home_is_demo());
+            } else if (g_sh.active_screen == DP_SCREEN_DETAIL) {
+                refresh_detail_view(false);
             } else if (g_sh.active_screen == DP_SCREEN_GAMING) {
-                refresh_gaming_view();
+                refresh_gaming_view(false);
+            } else {
+                update_live_views(&g_sh.last_metrics);
             }
         }
+    }
+
+    if (g_sh.active_screen == DP_SCREEN_SETTINGS && (now_ms - g_sh.last_diag_ui_ms) >= 2000u) {
+        g_sh.last_diag_ui_ms = now_ms;
+        refresh_diagnostics_labels();
     }
 
     if (g_sh.connected && (now_ms - g_sh.last_diag_tx_ms) >= 5000u) {
@@ -3957,6 +4936,16 @@ static void on_screen_gesture_cb(lv_event_t *e)
         return;
     }
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
+    if (g_sh.ntf_visible && dir == LV_DIR_TOP) {
+        lv_indev_wait_release(indev);
+        dismiss_notify_banner(true);
+        return;
+    }
+    if (g_sh.gsum_card && !lv_obj_has_flag(g_sh.gsum_card, LV_OBJ_FLAG_HIDDEN)) {
+        lv_indev_wait_release(indev);
+        hide_gaming_summary();
+        return;
+    }
     if (dir != LV_DIR_LEFT && dir != LV_DIR_RIGHT) {
         return;
     }
@@ -3992,6 +4981,10 @@ void dp_ui_shell_init(bool start_demo_mode)
 {
     memset(&g_sh, 0, sizeof(g_sh));
     g_sh.last_hw_bright_pct = -1;
+    g_sh.last_dim_hidden    = -1;
+    g_sh.last_dim_clickable = -1;
+    g_sh.last_dim_opa       = -1;
+    reset_shell_view_caches();
     for (int i = 0; i < DP_HIST_LEN; i++) {
         g_sh.hist_cpu_load[i]  = -1;
         g_sh.hist_cpu_temp[i]  = -1;
@@ -4000,6 +4993,7 @@ void dp_ui_shell_init(bool start_demo_mode)
         g_sh.hist_ft_tenths[i] = -1;
     }
     dp_cover_init();
+    dp_notify_queue_init(&g_sh.notify_q);
     g_sh.demo_mode          = start_demo_mode;
     g_sh.active_screen      = DP_SCREEN_HOME;
     g_sh.prev_non_ambient   = DP_SCREEN_HOME;
@@ -4018,6 +5012,7 @@ void dp_ui_shell_init(bool start_demo_mode)
 
     g_sh.views[DP_SCREEN_HOME] = dp_ui_home_create(
         scr, on_home_nav, on_open_settings_clicked, send_media_cmd);
+    dp_ui_home_set_pc_switch_cb(on_home_pc_switch);
     build_music_view(scr);
     build_weather_view(scr);
     build_shortcuts_view(scr);
@@ -4028,6 +5023,9 @@ void dp_ui_shell_init(bool start_demo_mode)
     build_gaming_view(scr);
 
     build_dock(scr);
+
+    build_gaming_summary_overlay(scr);
+    build_notify_banner(scr);
 
     /* Pillola OSD flottante per tasti fisici USER1 / USER2 (figlia di scr per rispettare luminosita' e snapshot) */
     g_sh.osd_pill = lv_obj_create(scr);
@@ -4085,27 +5083,29 @@ void dp_ui_shell_show_screen(dp_screen_id_t id)
     }
 
     for (int i = 0; i < DP_SCREEN_COUNT; i++) {
-        if ((int)id == i) {
-            lv_obj_remove_flag(g_sh.views[i], LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_add_flag(g_sh.views[i], LV_OBJ_FLAG_HIDDEN);
-        }
+        set_flag_if_diff(g_sh.views[i], LV_OBJ_FLAG_HIDDEN, ((int)id != i));
     }
 
     if (id == DP_SCREEN_AMBIENT) {
-        lv_obj_add_flag(g_sh.dock, LV_OBJ_FLAG_HIDDEN);
-        lv_image_set_src(g_sh.bg_img, dp_theme_bg_image(DP_THEME_DARK));
+        set_flag_if_diff(g_sh.dock, LV_OBJ_FLAG_HIDDEN, true);
+        set_img_if_diff(g_sh.bg_img, dp_theme_bg_image(DP_THEME_DARK));
     } else {
-        lv_obj_remove_flag(g_sh.dock, LV_OBJ_FLAG_HIDDEN);
-        lv_image_set_src(g_sh.bg_img, dp_theme_bg_image(dp_theme_get_mode()));
+        set_flag_if_diff(g_sh.dock, LV_OBJ_FLAG_HIDDEN, false);
+        set_img_if_diff(g_sh.bg_img, dp_theme_bg_image(dp_theme_get_mode()));
     }
 
-    if (id == DP_SCREEN_SETTINGS) {
+    if (id == DP_SCREEN_HOME) {
+        dp_ui_home_update_metrics(&g_sh.last_metrics, home_is_live(), home_is_demo());
+    } else if (id == DP_SCREEN_SETTINGS) {
+        g_sh.last_diag_ui_ms = lv_tick_get();
         refresh_diagnostics_labels();
+        update_live_views(&g_sh.last_metrics);
     } else if (id == DP_SCREEN_DETAIL) {
-        refresh_detail_view();
+        refresh_detail_view(true);
     } else if (id == DP_SCREEN_GAMING) {
-        refresh_gaming_view();
+        refresh_gaming_view(true);
+    } else {
+        update_live_views(&g_sh.last_metrics);
     }
 
     update_effective_brightness();

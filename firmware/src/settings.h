@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define DP_FW_VERSION "1.2.1"
+#define DP_FW_VERSION "1.3.0"
 
 typedef enum {
     DP_ACCENT_ICE      = 0,
@@ -52,7 +52,9 @@ typedef struct {
     bool gaming_auto_open;  /* Apri schermata Gaming all'avvio di un gioco */
     bool gaming_full_bright;/* Luminosita' 100% durante il gioco */
     int  gaming_fps_window; /* 0=5s, 1=30s, 2=Sessione */
+    bool gaming_summary;    /* Riepilogo fine partita per 10 s */
     char lan_token[24];     /* Token opzionale di sicurezza LAN */
+    char primary_pc[48];    /* Host del PC principale (criterio 4 in multi-PC) */
 } dp_settings_t;
 
 typedef struct {
@@ -63,6 +65,8 @@ typedef struct {
     int      ram_total_mb;
     uint64_t uptime_s;
     int      wifi_dbm;
+    char     wifi_ip[40];
+    bool     ssh_enabled;
 } dp_board_sys_diag_t;
 
 void dp_settings_init(void);

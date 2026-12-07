@@ -15,6 +15,9 @@ typedef struct {
     lv_obj_t *card_clock;
     lv_obj_t *status_dot;
     lv_obj_t *lbl_status;
+    lv_obj_t *btn_pc_switch;
+    lv_obj_t *pill_two_pc;
+    lv_obj_t *lbl_two_pc;
     lv_obj_t *btn_settings;
     lv_obj_t *btn_settings_bg;
     lv_obj_t *img_settings;
@@ -98,12 +101,81 @@ typedef struct {
     bool gpu_warm;
     bool is_live;
 
+    /* Cache stati stilistici per evitare invalidazioni LVGL inutili */
+    int         last_status_state;
+    int         last_cpu_temp_style;
+    int         last_gpu_temp_style;
+    int         last_ping_style;
+    int         last_music_cov_mode;
+    const void *last_music_cov_src;
+    uint32_t    last_music_acc_u32;
+    bool        last_music_acc_valid;
+
+    int                        pc_count;
     dp_home_nav_cb_t           on_nav;
     dp_home_open_settings_cb_t on_open_settings;
     dp_home_media_cmd_cb_t     on_media_cmd;
+    dp_home_pc_switch_cb_t     on_pc_switch;
 } home_ctx_t;
 
 static home_ctx_t g_home;
+
+static void reset_home_style_caches(void)
+{
+    g_home.last_status_state    = -1;
+    g_home.last_cpu_temp_style  = -1;
+    g_home.last_gpu_temp_style  = -1;
+    g_home.last_ping_style      = -1;
+    g_home.last_music_cov_mode  = -1;
+    g_home.last_music_cov_src   = NULL;
+    g_home.last_music_acc_u32   = 0;
+    g_home.last_music_acc_valid = false;
+}
+
+static uint32_t color_to_u32(lv_color_t c)
+{
+    return ((uint32_t)c.red << 16) | ((uint32_t)c.green << 8) | (uint32_t)c.blue;
+}
+
+static void set_label_if_diff(lv_obj_t *lbl, const char *txt)
+{
+    if (!lbl || !txt) {
+        return;
+    }
+    if (strcmp(lv_label_get_text(lbl), txt) != 0) {
+        lv_label_set_text(lbl, txt);
+    }
+}
+
+static void set_img_if_diff(lv_obj_t *img, const void *src)
+{
+    if (!img || !src) {
+        return;
+    }
+    if (lv_image_get_src(img) != src) {
+        lv_image_set_src(img, src);
+    }
+}
+
+static void set_arc_if_diff(lv_obj_t *arc, int32_t val)
+{
+    if (!arc) {
+        return;
+    }
+    if (lv_arc_get_value(arc) != val) {
+        lv_arc_set_value(arc, val);
+    }
+}
+
+static void set_bar_if_diff(lv_obj_t *bar, int32_t val)
+{
+    if (!bar) {
+        return;
+    }
+    if (lv_bar_get_value(bar) != val) {
+        lv_bar_set_value(bar, val, LV_ANIM_OFF);
+    }
+}
 
 static void to_upper_ascii(const char *src, char *dst, size_t cap)
 {
@@ -155,6 +227,14 @@ static void on_settings_clicked(lv_event_t *e)
     (void)e;
     if (g_home.on_open_settings) {
         g_home.on_open_settings();
+    }
+}
+
+static void on_pc_switch_clicked(lv_event_t *e)
+{
+    (void)e;
+    if (g_home.pc_count >= 2 && g_home.on_pc_switch) {
+        g_home.on_pc_switch();
     }
 }
 
@@ -310,6 +390,7 @@ lv_obj_t *dp_ui_home_create(lv_obj_t *parent,
                             dp_home_media_cmd_cb_t on_media_cmd)
 {
     memset(&g_home, 0, sizeof(g_home));
+    reset_home_style_caches();
     g_home.on_nav           = on_nav;
     g_home.on_open_settings = on_open_settings;
     g_home.on_media_cmd     = on_media_cmd;
@@ -338,7 +419,32 @@ lv_obj_t *dp_ui_home_create(lv_obj_t *parent,
 
     g_home.lbl_status = lv_label_create(g_home.card_clock);
     lv_label_set_text(g_home.lbl_status, dp_tr(STR_WAITING_AGENT));
+    lv_label_set_long_mode(g_home.lbl_status, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(g_home.lbl_status, 188);
     lv_obj_set_pos(g_home.lbl_status, 31, 14);
+
+    /* Indicatore discreto "2 PC" + area tocco sul nome del PC per passare all'altro PC */
+    g_home.pill_two_pc = lv_obj_create(g_home.card_clock);
+    lv_obj_remove_style_all(g_home.pill_two_pc);
+    lv_obj_set_pos(g_home.pill_two_pc, 176, 11);
+    lv_obj_set_size(g_home.pill_two_pc, 42, 18);
+    lv_obj_set_style_radius(g_home.pill_two_pc, LV_RADIUS_CIRCLE, 0);
+    lv_obj_remove_flag(g_home.pill_two_pc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(g_home.pill_two_pc, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(g_home.pill_two_pc, LV_OBJ_FLAG_HIDDEN);
+
+    g_home.lbl_two_pc = lv_label_create(g_home.pill_two_pc);
+    lv_label_set_text(g_home.lbl_two_pc, "2 PC");
+    lv_obj_set_style_text_font(g_home.lbl_two_pc, f->label_11, 0);
+    lv_obj_center(g_home.lbl_two_pc);
+
+    g_home.btn_pc_switch = lv_obj_create(g_home.card_clock);
+    lv_obj_remove_style_all(g_home.btn_pc_switch);
+    lv_obj_set_pos(g_home.btn_pc_switch, 8, 4);
+    lv_obj_set_size(g_home.btn_pc_switch, 212, 34);
+    lv_obj_add_flag(g_home.btn_pc_switch, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(g_home.btn_pc_switch, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(g_home.btn_pc_switch, on_pc_switch_clicked, LV_EVENT_CLICKED, NULL);
 
     /* Pulsante Impostazioni (ingranaggio, touch target 44x44 px) */
     g_home.btn_settings = lv_obj_create(g_home.card_clock);
@@ -677,6 +783,9 @@ void dp_ui_home_apply_theme(const dp_palette_t *p)
     dp_style_section_label(g_home.lbl_disk_hdr,    p);
 
     lv_obj_set_style_bg_color(g_home.status_dot, g_home.is_live ? p->ok : p->mute, 0);
+    lv_obj_set_style_bg_color(g_home.pill_two_pc, p->acc_soft, 0);
+    lv_obj_set_style_bg_opa(g_home.pill_two_pc, p->acc_soft_opa, 0);
+    lv_obj_set_style_text_color(g_home.lbl_two_pc, p->acc, 0);
     lv_obj_set_style_bg_color(g_home.btn_settings_bg, p->acc_soft, 0);
     lv_obj_set_style_bg_opa(g_home.btn_settings_bg, p->acc_soft_opa, 0);
     tint_icon(g_home.img_settings, p->acc);
@@ -738,6 +847,8 @@ void dp_ui_home_apply_theme(const dp_palette_t *p)
     lv_obj_set_style_bg_color(g_home.net_divider, p->line_color, 0);
     lv_obj_set_style_bg_opa(g_home.net_divider, p->line_opa, 0);
     lv_obj_set_style_text_color(g_home.lbl_disk_val, p->ink, 0);
+
+    reset_home_style_caches();
 }
 
 void dp_ui_home_refresh_i18n(void)
@@ -745,13 +856,13 @@ void dp_ui_home_refresh_i18n(void)
     if (!g_home.root) {
         return;
     }
-    lv_label_set_text(g_home.lbl_net_hdr,  dp_tr(STR_NET_HDR));
-    lv_label_set_text(g_home.lbl_disk_hdr, dp_tr(STR_DISK_HDR));
+    set_label_if_diff(g_home.lbl_net_hdr,  dp_tr(STR_NET_HDR));
+    set_label_if_diff(g_home.lbl_disk_hdr, dp_tr(STR_DISK_HDR));
 
     if (g_home.last_wday >= 0) {
         char buf[64];
         dp_format_date(buf, sizeof(buf), g_home.last_wday, g_home.last_mday, g_home.last_mon);
-        lv_label_set_text(g_home.lbl_date, buf);
+        set_label_if_diff(g_home.lbl_date, buf);
     }
 }
 
@@ -762,16 +873,40 @@ void dp_ui_home_update_clock(int hour, int min, int wday, int mday, int mon)
     }
     char buf[64];
     snprintf(buf, sizeof(buf), "%02d:%02d", hour, min);
-    if (strcmp(lv_label_get_text(g_home.lbl_time), buf) != 0) {
-        lv_label_set_text(g_home.lbl_time, buf);
-    }
+    set_label_if_diff(g_home.lbl_time, buf);
 
     g_home.last_wday = wday;
     g_home.last_mday = mday;
     g_home.last_mon  = mon;
     dp_format_date(buf, sizeof(buf), wday, mday, mon);
-    if (strcmp(lv_label_get_text(g_home.lbl_date), buf) != 0) {
-        lv_label_set_text(g_home.lbl_date, buf);
+    set_label_if_diff(g_home.lbl_date, buf);
+}
+
+void dp_ui_home_set_pc_switch_cb(dp_home_pc_switch_cb_t cb)
+{
+    g_home.on_pc_switch = cb;
+}
+
+void dp_ui_home_set_pc_count(int count)
+{
+    if (!g_home.root) {
+        return;
+    }
+    int c = (count >= 2) ? 2 : count;
+    if (g_home.pc_count == c) {
+        return;
+    }
+    g_home.pc_count = c;
+    if (c >= 2) {
+        lv_obj_set_width(g_home.lbl_status, 140);
+        if (g_home.pill_two_pc) {
+            lv_obj_remove_flag(g_home.pill_two_pc, LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        lv_obj_set_width(g_home.lbl_status, 188);
+        if (g_home.pill_two_pc) {
+            lv_obj_add_flag(g_home.pill_two_pc, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 }
 
@@ -801,8 +936,12 @@ void dp_ui_home_update_metrics(const dp_metrics_t *m, bool connected, bool demo_
     char buf[128];
 
     g_home.is_live = connected;
-    lv_obj_set_style_bg_color(g_home.status_dot,
-                              connected ? p->ok : (demo_mode ? p->acc : p->mute), 0);
+    int status_st = connected ? 2 : (demo_mode ? 1 : 0);
+    if (g_home.last_status_state != status_st) {
+        g_home.last_status_state = status_st;
+        lv_obj_set_style_bg_color(g_home.status_dot,
+                                  connected ? p->ok : (demo_mode ? p->acc : p->mute), 0);
+    }
 
     if (connected && m && m->host[0]) {
         char up_host[32];
@@ -813,7 +952,7 @@ void dp_ui_home_update_metrics(const dp_metrics_t *m, bool connected, bool demo_
     } else {
         snprintf(buf, sizeof(buf), "%s", dp_tr(STR_WAITING_AGENT));
     }
-    lv_label_set_text(g_home.lbl_status, buf);
+    set_label_if_diff(g_home.lbl_status, buf);
 
     /* Intestazione meteo predefinita con citta' configurata */
     const char *city_src = (m && m->has_weather && m->weather_city[0])
@@ -822,7 +961,7 @@ void dp_ui_home_update_metrics(const dp_metrics_t *m, bool connected, bool demo_
     char up_city[40];
     to_upper_ascii(city_src, up_city, sizeof(up_city));
     snprintf(buf, sizeof(buf), "%s · %s", dp_tr(STR_WEATHER_HDR_PREFIX), up_city);
-    lv_label_set_text(g_home.lbl_weather_hdr, buf);
+    set_label_if_diff(g_home.lbl_weather_hdr, buf);
 
     if (!m || !m->valid) {
         return;
@@ -831,20 +970,21 @@ void dp_ui_home_update_metrics(const dp_metrics_t *m, bool connected, bool demo_
     /* Meteo */
     if (m->has_weather) {
         snprintf(buf, sizeof(buf), "%.0f°", m->weather_temp);
-        lv_label_set_text(g_home.lbl_weather_temp, buf);
-        lv_label_set_text(g_home.lbl_weather_cond, dp_wmo_desc(m->weather_code));
+        set_label_if_diff(g_home.lbl_weather_temp, buf);
+        set_label_if_diff(g_home.lbl_weather_cond, dp_wmo_desc(m->weather_code));
         if (cfg->lang == DP_LANG_EN) {
             snprintf(buf, sizeof(buf), "H %.0f° · L %.0f°", m->weather_hi, m->weather_lo);
         } else {
             snprintf(buf, sizeof(buf), "Max %.0f° · Min %.0f°", m->weather_hi, m->weather_lo);
         }
-        lv_label_set_text(g_home.lbl_weather_hi_lo, buf);
+        set_label_if_diff(g_home.lbl_weather_hi_lo, buf);
     }
 
     /* Musica + mini-cover reale e tinta adattiva */
     const lv_image_dsc_t *mini_cov = dp_cover_get_mini_dsc(
         m->has_media ? m->media_art_id : 0, demo_mode && !connected);
 
+    lv_color_t m_acc = p->acc;
     if (m->has_media) {
         if (m->media_app[0]) {
             char up_app[32];
@@ -853,62 +993,76 @@ void dp_ui_home_update_metrics(const dp_metrics_t *m, bool connected, bool demo_
         } else {
             snprintf(buf, sizeof(buf), "%s", dp_tr(STR_MUSIC_HDR));
         }
-        lv_label_set_text(g_home.lbl_music_hdr, buf);
-        lv_label_set_text(g_home.lbl_track, m->media_title[0] ? m->media_title : dp_tr(STR_MUSIC_IDLE_TITLE));
-        lv_label_set_text(g_home.lbl_artist, m->media_artist[0] ? m->media_artist : "—");
+        set_label_if_diff(g_home.lbl_music_hdr, buf);
+        set_label_if_diff(g_home.lbl_track, m->media_title[0] ? m->media_title : dp_tr(STR_MUSIC_IDLE_TITLE));
+        set_label_if_diff(g_home.lbl_artist, m->media_artist[0] ? m->media_artist : "—");
         g_home.playing = m->media_playing;
-        lv_image_set_src(g_home.img_play, m->media_playing ? &ic_media_pause : &ic_media_play);
+        set_img_if_diff(g_home.img_play, m->media_playing ? &ic_media_pause : &ic_media_play);
         int pct = (m->media_dur_s > 0) ? (m->media_pos_s * 100 / m->media_dur_s) : 0;
         if (pct < 0) pct = 0;
         if (pct > 100) pct = 100;
-        lv_bar_set_value(g_home.bar_music, pct, LV_ANIM_OFF);
+        set_bar_if_diff(g_home.bar_music, pct);
 
-        lv_color_t m_acc = m->has_media_art_rgb
-                             ? dp_cover_adaptive_accent(m->media_art_rgb, p->mode)
-                             : p->acc;
+        m_acc = m->has_media_art_rgb
+                    ? dp_cover_adaptive_accent(m->media_art_rgb, p->mode)
+                    : p->acc;
+    } else {
+        set_label_if_diff(g_home.lbl_music_hdr, dp_tr(STR_MUSIC_HDR));
+        set_label_if_diff(g_home.lbl_track, dp_tr(STR_MUSIC_IDLE_TITLE));
+        set_label_if_diff(g_home.lbl_artist, dp_tr(STR_MUSIC_IDLE_ARTIST));
+        g_home.playing = false;
+        set_img_if_diff(g_home.img_play, &ic_media_play);
+        set_bar_if_diff(g_home.bar_music, 0);
+    }
+
+    uint32_t m_acc_u32 = color_to_u32(m_acc);
+    bool acc_changed = !g_home.last_music_acc_valid || (g_home.last_music_acc_u32 != m_acc_u32);
+    if (acc_changed) {
         lv_obj_set_style_bg_color(g_home.bar_music, m_acc, LV_PART_INDICATOR);
+    }
 
-        if (mini_cov) {
+    if (m->has_media && mini_cov) {
+        if (g_home.last_music_cov_mode != 1 || g_home.last_music_cov_src != mini_cov) {
             lv_obj_set_style_bg_opa(g_home.music_cover, LV_OPA_TRANSP, 0);
-            lv_image_set_src(g_home.img_music_cover, mini_cov);
+            set_img_if_diff(g_home.img_music_cover, mini_cov);
             lv_obj_set_style_image_recolor_opa(g_home.img_music_cover, LV_OPA_TRANSP, 0);
-        } else {
-            lv_obj_set_style_bg_color(g_home.music_cover, p->acc_soft, 0);
-            lv_obj_set_style_bg_opa(g_home.music_cover, p->acc_soft_opa, 0);
-            lv_image_set_src(g_home.img_music_cover, &ic_dock_music);
-            tint_icon(g_home.img_music_cover, m_acc);
+            g_home.last_music_cov_mode = 1;
+            g_home.last_music_cov_src  = mini_cov;
         }
     } else {
-        lv_label_set_text(g_home.lbl_music_hdr, dp_tr(STR_MUSIC_HDR));
-        lv_label_set_text(g_home.lbl_track, dp_tr(STR_MUSIC_IDLE_TITLE));
-        lv_label_set_text(g_home.lbl_artist, dp_tr(STR_MUSIC_IDLE_ARTIST));
-        g_home.playing = false;
-        lv_image_set_src(g_home.img_play, &ic_media_play);
-        lv_bar_set_value(g_home.bar_music, 0, LV_ANIM_OFF);
-        lv_obj_set_style_bg_color(g_home.bar_music, p->acc, LV_PART_INDICATOR);
-        lv_obj_set_style_bg_color(g_home.music_cover, p->acc_soft, 0);
-        lv_obj_set_style_bg_opa(g_home.music_cover, p->acc_soft_opa, 0);
-        lv_image_set_src(g_home.img_music_cover, &ic_dock_music);
-        tint_icon(g_home.img_music_cover, p->acc);
+        if (g_home.last_music_cov_mode != 0 || acc_changed) {
+            lv_obj_set_style_bg_color(g_home.music_cover, p->acc_soft, 0);
+            lv_obj_set_style_bg_opa(g_home.music_cover, p->acc_soft_opa, 0);
+            set_img_if_diff(g_home.img_music_cover, &ic_dock_music);
+            tint_icon(g_home.img_music_cover, m_acc);
+            g_home.last_music_cov_mode = 0;
+            g_home.last_music_cov_src  = &ic_dock_music;
+        }
     }
+    g_home.last_music_acc_valid = true;
+    g_home.last_music_acc_u32   = m_acc_u32;
 
     /* CPU */
     int cpu_pct = (int)(m->cpu_load + 0.5f);
     if (cpu_pct < 0) cpu_pct = 0;
     if (cpu_pct > 100) cpu_pct = 100;
-    lv_arc_set_value(g_home.arc_cpu, cpu_pct);
+    set_arc_if_diff(g_home.arc_cpu, cpu_pct);
     snprintf(buf, sizeof(buf), "%d", cpu_pct);
-    lv_label_set_text(g_home.lbl_cpu_val, buf);
+    set_label_if_diff(g_home.lbl_cpu_val, buf);
 
     bool cpu_warm = (m->has_cpu_temp && m->cpu_temp >= warn_t) || (cpu_pct >= 92);
+    int cpu_tstyle = !m->has_cpu_temp ? 0 : (cpu_warm ? 2 : 1);
     if (m->has_cpu_temp) {
         snprintf(buf, sizeof(buf), "%.0f°C", m->cpu_temp);
-        lv_obj_set_style_text_color(g_home.lbl_cpu_temp, cpu_warm ? p->warm : p->ink, 0);
     } else {
         snprintf(buf, sizeof(buf), "— °C");
-        lv_obj_set_style_text_color(g_home.lbl_cpu_temp, p->mute, 0);
     }
-    lv_label_set_text(g_home.lbl_cpu_temp, buf);
+    if (g_home.last_cpu_temp_style != cpu_tstyle) {
+        g_home.last_cpu_temp_style = cpu_tstyle;
+        lv_obj_set_style_text_color(g_home.lbl_cpu_temp,
+                                    (cpu_tstyle == 2) ? p->warm : ((cpu_tstyle == 1) ? p->ink : p->mute), 0);
+    }
+    set_label_if_diff(g_home.lbl_cpu_temp, buf);
 
     if (cpu_warm != g_home.cpu_warm) {
         g_home.cpu_warm = cpu_warm;
@@ -920,26 +1074,30 @@ void dp_ui_home_update_metrics(const dp_metrics_t *m, bool connected, bool demo_
     } else {
         snprintf(buf, sizeof(buf), "— MHz");
     }
-    lv_label_set_text(g_home.lbl_cpu_foot, buf);
+    set_label_if_diff(g_home.lbl_cpu_foot, buf);
 
     /* GPU */
     if (m->has_gpu) {
         int gpu_pct = (int)(m->gpu_load + 0.5f);
         if (gpu_pct < 0) gpu_pct = 0;
         if (gpu_pct > 100) gpu_pct = 100;
-        lv_arc_set_value(g_home.arc_gpu, gpu_pct);
+        set_arc_if_diff(g_home.arc_gpu, gpu_pct);
         snprintf(buf, sizeof(buf), "%d", gpu_pct);
-        lv_label_set_text(g_home.lbl_gpu_val, buf);
+        set_label_if_diff(g_home.lbl_gpu_val, buf);
 
         bool gpu_warm = (m->has_gpu_temp && m->gpu_temp >= warn_t) || (gpu_pct >= 95);
+        int gpu_tstyle = !m->has_gpu_temp ? 0 : (gpu_warm ? 2 : 1);
         if (m->has_gpu_temp) {
             snprintf(buf, sizeof(buf), "%.0f°C", m->gpu_temp);
-            lv_obj_set_style_text_color(g_home.lbl_gpu_temp, gpu_warm ? p->warm : p->ink, 0);
         } else {
             snprintf(buf, sizeof(buf), "— °C");
-            lv_obj_set_style_text_color(g_home.lbl_gpu_temp, p->mute, 0);
         }
-        lv_label_set_text(g_home.lbl_gpu_temp, buf);
+        if (g_home.last_gpu_temp_style != gpu_tstyle) {
+            g_home.last_gpu_temp_style = gpu_tstyle;
+            lv_obj_set_style_text_color(g_home.lbl_gpu_temp,
+                                        (gpu_tstyle == 2) ? p->warm : ((gpu_tstyle == 1) ? p->ink : p->mute), 0);
+        }
+        set_label_if_diff(g_home.lbl_gpu_temp, buf);
 
         if (gpu_warm != g_home.gpu_warm) {
             g_home.gpu_warm = gpu_warm;
@@ -955,7 +1113,7 @@ void dp_ui_home_update_metrics(const dp_metrics_t *m, bool connected, bool demo_
         } else {
             snprintf(buf, sizeof(buf), "—");
         }
-        lv_label_set_text(g_home.lbl_gpu_foot, buf);
+        set_label_if_diff(g_home.lbl_gpu_foot, buf);
 
         float vram_used_gb  = (float)m->gpu_vram_used_mb / 1024.0f;
         float vram_total_gb = (float)m->gpu_vram_total_mb / 1024.0f;
@@ -963,59 +1121,75 @@ void dp_ui_home_update_metrics(const dp_metrics_t *m, bool connected, bool demo_
                                 ? (m->gpu_vram_used_mb * 1000 / m->gpu_vram_total_mb)
                                 : 0;
         snprintf(buf, sizeof(buf), "%.1f", vram_used_gb);
-        lv_label_set_text(g_home.lbl_vram_val, buf);
+        set_label_if_diff(g_home.lbl_vram_val, buf);
         snprintf(buf, sizeof(buf), dp_tr(STR_OF_GB), vram_total_gb);
-        lv_label_set_text(g_home.lbl_vram_sub, buf);
-        snprintf(buf, sizeof(buf), "%d%%", (vram_permille + 5) / 10);
-        lv_label_set_text(g_home.lbl_vram_pct, buf);
-        lv_bar_set_value(g_home.bar_vram, vram_permille, LV_ANIM_OFF);
+        set_label_if_diff(g_home.lbl_vram_sub, buf);
+        int vram_pct_vis = (vram_permille + 5) / 10;
+        snprintf(buf, sizeof(buf), "%d%%", vram_pct_vis);
+        set_label_if_diff(g_home.lbl_vram_pct, buf);
+        set_bar_if_diff(g_home.bar_vram, vram_pct_vis * 10);
     }
 
     /* RAM */
     snprintf(buf, sizeof(buf), "%.1f", m->ram_used_gb);
-    lv_label_set_text(g_home.lbl_ram_val, buf);
+    set_label_if_diff(g_home.lbl_ram_val, buf);
     snprintf(buf, sizeof(buf), dp_tr(STR_OF_GB), m->ram_total_gb);
-    lv_label_set_text(g_home.lbl_ram_sub, buf);
-    snprintf(buf, sizeof(buf), "%.0f%%", m->ram_used_pct);
-    lv_label_set_text(g_home.lbl_ram_pct, buf);
-    lv_bar_set_value(g_home.bar_ram, (int)(m->ram_used_pct * 10.0f + 0.5f), LV_ANIM_OFF);
+    set_label_if_diff(g_home.lbl_ram_sub, buf);
+    int ram_pct_vis = (int)(m->ram_used_pct + 0.5f);
+    if (ram_pct_vis < 0) ram_pct_vis = 0;
+    if (ram_pct_vis > 100) ram_pct_vis = 100;
+    snprintf(buf, sizeof(buf), "%d%%", ram_pct_vis);
+    set_label_if_diff(g_home.lbl_ram_pct, buf);
+    set_bar_if_diff(g_home.bar_ram, ram_pct_vis * 10);
 
     /* Rete + Ping RTT */
+    int ping_style = 0;
     if (m->net_ping_loss) {
-        lv_obj_set_style_bg_color(g_home.ping_dot, p->warm, 0);
-        lv_obj_set_style_text_color(g_home.lbl_ping, p->warm, 0);
-        lv_label_set_text(g_home.lbl_ping, "LOSS");
+        ping_style = 3;
+        snprintf(buf, sizeof(buf), "LOSS");
     } else if (m->has_net_ping && m->net_ping_ms > 0) {
         snprintf(buf, sizeof(buf), "%d ms", m->net_ping_ms);
-        lv_label_set_text(g_home.lbl_ping, buf);
         if (m->net_ping_ms >= 110) {
-            lv_obj_set_style_bg_color(g_home.ping_dot, p->warm, 0);
-            lv_obj_set_style_text_color(g_home.lbl_ping, p->warm, 0);
+            ping_style = 3;
         } else if (m->net_ping_ms >= 65) {
-            lv_obj_set_style_bg_color(g_home.ping_dot, p->acc, 0);
-            lv_obj_set_style_text_color(g_home.lbl_ping, p->ink, 0);
+            ping_style = 2;
         } else {
-            lv_obj_set_style_bg_color(g_home.ping_dot, p->ok, 0);
-            lv_obj_set_style_text_color(g_home.lbl_ping, p->mute, 0);
+            ping_style = 1;
         }
     } else {
-        lv_obj_set_style_bg_color(g_home.ping_dot, p->mute, 0);
-        lv_obj_set_style_text_color(g_home.lbl_ping, p->mute, 0);
-        lv_label_set_text(g_home.lbl_ping, "— ms");
+        ping_style = 0;
+        snprintf(buf, sizeof(buf), "— ms");
     }
+    if (g_home.last_ping_style != ping_style) {
+        g_home.last_ping_style = ping_style;
+        if (ping_style == 3) {
+            lv_obj_set_style_bg_color(g_home.ping_dot, p->warm, 0);
+            lv_obj_set_style_text_color(g_home.lbl_ping, p->warm, 0);
+        } else if (ping_style == 2) {
+            lv_obj_set_style_bg_color(g_home.ping_dot, p->acc, 0);
+            lv_obj_set_style_text_color(g_home.lbl_ping, p->ink, 0);
+        } else if (ping_style == 1) {
+            lv_obj_set_style_bg_color(g_home.ping_dot, p->ok, 0);
+            lv_obj_set_style_text_color(g_home.lbl_ping, p->mute, 0);
+        } else {
+            lv_obj_set_style_bg_color(g_home.ping_dot, p->mute, 0);
+            lv_obj_set_style_text_color(g_home.lbl_ping, p->mute, 0);
+        }
+    }
+    set_label_if_diff(g_home.lbl_ping, buf);
 
     const char *unit = "kbps";
     format_net_rate(m->net_down_kbps, buf, sizeof(buf), &unit);
-    lv_label_set_text(g_home.lbl_down_val, buf);
-    lv_label_set_text(g_home.lbl_down_unit, unit);
+    set_label_if_diff(g_home.lbl_down_val, buf);
+    set_label_if_diff(g_home.lbl_down_unit, unit);
 
     format_net_rate(m->net_up_kbps, buf, sizeof(buf), &unit);
-    lv_label_set_text(g_home.lbl_up_val, buf);
-    lv_label_set_text(g_home.lbl_up_unit, unit);
+    set_label_if_diff(g_home.lbl_up_val, buf);
+    set_label_if_diff(g_home.lbl_up_unit, unit);
 
     /* Disco */
     if (m->has_disk_sys) {
         snprintf(buf, sizeof(buf), "%.0f%%", m->disk_sys_used_pct);
-        lv_label_set_text(g_home.lbl_disk_val, buf);
+        set_label_if_diff(g_home.lbl_disk_val, buf);
     }
 }

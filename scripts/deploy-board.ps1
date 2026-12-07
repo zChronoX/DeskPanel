@@ -1,6 +1,8 @@
 <#
 .SYNOPSIS
   Invia il firmware ARM statico e gli script Wi-Fi / systemd sulla STM32MP157F-DK2 via SCP/SSH.
+  Richiede che l'accesso SSH sia attivo sulla board (su Buildroot e' spento di default: si attiva
+  dall'app Desk Panel in Sistema -> Accesso SSH, oppure si aggiorna il firmware via OTA in Board).
 
 .EXAMPLE
   .\scripts\deploy-board.ps1 192.168.1.55 -InstallService -StartNow
@@ -31,6 +33,9 @@ if (-not (Test-Path $Bin)) {
 
 Write-Host "[Deploy] Creazione cartella $RemoteDir su $User@$BoardIp..." -ForegroundColor Cyan
 ssh "$User@$BoardIp" "mkdir -p $RemoteDir"
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Connessione SSH a $User@$BoardIp non riuscita. Su Buildroot l'accesso SSH e' spento di default: attivalo dall'app Desk Panel (Sistema -> Accesso SSH) oppure usa l'aggiornamento OTA dalla pagina Board."
+}
 
 # Il binario in esecuzione non si puo' sovrascrivere ("dest open ... Failure"): prima si ferma tutto
 Write-Host "[Deploy] Arresto del Desk Panel in esecuzione..." -ForegroundColor Cyan

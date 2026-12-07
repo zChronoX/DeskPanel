@@ -2,8 +2,9 @@ use crate::audio::{AudioChannel, AudioController};
 use crate::supervise::{spawn_supervised, LockExt};
 use crate::config::{config_dir, AgentConfig, DiscoveredBoard, PAWNIO_PORT};
 use crate::discovery_logic::group_boards;
-use crate::gaming::{GamingMetrics, GamingTracker};
+use crate::gaming::{GamingMetrics, GamingSummary, GamingTracker};
 use crate::media::{MediaMetrics, MediaWatcher};
+use crate::notifications::{is_local_night_active, local_minutes_now, NotifyEvent, NotifyWatcher};
 use crate::nvml::{GpuMetrics, GpuProcessEntry, NvmlReader};
 use crate::weather::{WeatherMetrics, WeatherWatcher};
 
@@ -35,9 +36,16 @@ use windows::Win32::System::Performance::{
 use windows::Win32::UI::Shell::{IsUserAnAdmin, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNORMAL};
 
+#[repr(C)]
+struct LastInputInfo {
+    cb_size: u32,
+    dw_time: u32,
+}
+
 #[link(name = "user32")]
 extern "system" {
     fn LockWorkStation() -> i32;
+    fn GetLastInputInfo(plii: *mut LastInputInfo) -> i32;
 }
 
 #[repr(C)]
@@ -67,6 +75,20 @@ struct WinTimeZoneInformation {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetTimeZoneInformation(lp_time_zone_information: *mut WinTimeZoneInformation) -> u32;
+    fn GetTickCount() -> u32;
+}
+
+pub fn system_idle_seconds() -> u32 {
+    unsafe {
+        let mut lii = LastInputInfo {
+            cb_size: std::mem::size_of::<LastInputInfo>() as u32,
+            dw_time: 0,
+        };
+        if GetLastInputInfo(&mut lii) == 0 {
+            return 0;
+        }
+        GetTickCount().wrapping_sub(lii.dw_time) / 1000
+    }
 }
 
 /// Restituisce l'offset del fuso orario locale del PC rispetto a UTC in secondi (inclusa ora legale)
@@ -854,6 +876,7 @@ pub struct MetricsPacket {
     pub host: String,
     pub ts: f64,
     pub tz_off: i32,
+    pub idle_s: u32,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub token: String,
     pub cpu: CpuSection,
@@ -867,6 +890,10 @@ pub struct MetricsPacket {
     pub audio: Vec<AudioChannel>,
     pub shortcuts: Vec<PublicShortcut>,
     pub gaming: GamingMetrics,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gaming_summary: Option<GamingSummary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notify: Option<NotifyEvent>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cpu_procs: Vec<CpuProcessEntry>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -880,6 +907,8 @@ pub struct Sampler {
     disks: Disks,
     nvml: Option<NvmlReader>,
     gaming: GamingTracker,
+    pending_summary: Option<(GamingSummary, Instant)>,
+    notify_watcher: NotifyWatcher,
     t_prev: Instant,
     disk_io_prev: Option<(u64, u64)>,
     disk_ids: Vec<u32>,
@@ -905,6 +934,8 @@ impl Sampler {
             disks,
             nvml: NvmlReader::try_new(),
             gaming: GamingTracker::new(),
+            pending_summary: None,
+            notify_watcher: NotifyWatcher::new(),
             t_prev: Instant::now(),
             disk_io_prev: read_disk_io_total(&disk_ids),
             disk_ids,
@@ -916,6 +947,21 @@ impl Sampler {
         }
     }
 
+    pub fn ack_gaming_summary_sent(&mut self, id: u32) {
+        if self
+            .pending_summary
+            .as_ref()
+            .map(|(s, _)| s.id == id)
+            .unwrap_or(false)
+        {
+            self.pending_summary = None;
+        }
+    }
+
+    pub fn ack_notify_sent(&mut self, id: u64) {
+        self.notify_watcher.ack_sent(id);
+    }
+
     pub fn sample(
         &mut self,
         cfg: &AgentConfig,
@@ -925,6 +971,7 @@ impl Sampler {
         cpu_temp_reader: &PawnIOCpuTempReader,
         ping_watcher: &PingWatcher,
         detail_mode: DetailMode,
+        standby: bool,
     ) -> MetricsPacket {
         let now = Instant::now();
         let dt = now.duration_since(self.t_prev).as_secs_f64().max(1e-3);
@@ -1008,7 +1055,7 @@ impl Sampler {
         }
 
         let audio_chs = audio.get_channels();
-        let mut media_info = media.get(true);
+        let mut media_info = media.get(!standby);
         if let Some(ref mut m) = media_info {
             if let Some(ch) = audio.find_channel_for_app(&m.app) {
                 m.vol_id = Some(ch.id);
@@ -1055,14 +1102,42 @@ impl Sampler {
             })
             .collect();
 
+        let cur_cpu_temp = cpu_temp_reader.read();
         let gpu = self.nvml.as_ref().map(|n| n.read());
-        let gaming = self
-            .gaming
-            .poll(gpu.as_ref().and_then(|g| g.load), cfg.board.gaming_fps_window);
+        let gaming = self.gaming.poll(
+            cur_cpu_temp,
+            gpu.as_ref().and_then(|g| g.load),
+            gpu.as_ref().and_then(|g| g.temp.map(|t| t as f32)),
+            cfg.board.gaming_fps_window,
+            !standby,
+        );
+        if let Some(gs) = self.gaming.take_pending_summary() {
+            self.pending_summary = Some((gs, Instant::now()));
+        }
+        if self
+            .pending_summary
+            .as_ref()
+            .map(|(_, at)| at.elapsed() > Duration::from_secs(30))
+            .unwrap_or(false)
+        {
+            self.pending_summary = None;
+        }
+        let gaming_summary = if cfg.board.gaming_summary {
+            self.pending_summary.as_ref().map(|(s, _)| s.clone())
+        } else {
+            None
+        };
+        let is_night = is_local_night_active(&cfg.board, local_minutes_now());
+        let notify = if standby {
+            None
+        } else {
+            self.notify_watcher.peek_next(cfg, is_night, gaming.active)
+        };
 
         let mut cpu_procs = Vec::new();
         let mut gpu_procs = Vec::new();
-        match detail_mode {
+        let eff_detail = if standby { DetailMode::None } else { detail_mode };
+        match eff_detail {
             DetailMode::Cpu => {
                 if self.last_proc_poll.elapsed() >= Duration::from_millis(950) {
                     self.last_proc_poll = Instant::now();
@@ -1134,11 +1209,12 @@ impl Sampler {
             host: self.host.clone(),
             ts,
             tz_off: local_utc_offset_seconds(),
+            idle_s: system_idle_seconds(),
             token: cfg.lan_token.clone(),
             cpu: CpuSection {
                 load: cpu_load,
                 freq_mhz,
-                temp: cpu_temp_reader.read(),
+                temp: cur_cpu_temp,
                 cores,
             },
             ram: RamSection {
@@ -1164,8 +1240,73 @@ impl Sampler {
             audio: audio_chs,
             shortcuts,
             gaming,
+            gaming_summary,
+            notify,
             cpu_procs,
             gpu_procs,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metrics_packet_includes_idle_s_and_omits_standby_heavy_fields() {
+        let _ = system_idle_seconds();
+        let pkt = MetricsPacket {
+            v: 1,
+            host: "DESKTOP-PRO".into(),
+            ts: 1700000001.0,
+            tz_off: 3600,
+            idle_s: 42,
+            token: String::new(),
+            cpu: CpuSection {
+                load: 12.0,
+                freq_mhz: Some(3600),
+                temp: Some(48.0),
+                cores: vec![10, 14],
+            },
+            ram: RamSection {
+                used_pct: 40.0,
+                used_gb: 12.8,
+                total_gb: 32.0,
+            },
+            gpu: None,
+            net: NetSection {
+                up_kbps: 10.0,
+                down_kbps: 20.0,
+                ping_ms: Some(15),
+                ping_loss: false,
+            },
+            disk: DiskSection {
+                read_mbps: None,
+                write_mbps: None,
+                sys_used_pct: Some(55.0),
+            },
+            battery: None,
+            media: None,
+            weather: None,
+            audio: Vec::new(),
+            shortcuts: Vec::new(),
+            gaming: GamingMetrics::default(),
+            gaming_summary: None,
+            notify: None,
+            cpu_procs: Vec::new(),
+            gpu_procs: Vec::new(),
+        };
+        let s = serde_json::to_string(&pkt).expect("serialize metrics packet");
+        assert!(s.contains("\"idle_s\":42"));
+        assert!(!s.contains("cpu_procs"));
+        assert!(!s.contains("gpu_procs"));
+        assert!(!s.contains("\"notify\""));
+    }
+
+    #[test]
+    fn standby_gaming_poll_skips_rtss_cleanly() {
+        let mut tracker = GamingTracker::new();
+        let g = tracker.poll(Some(50.0), Some(10), Some(42.0), 1, false);
+        assert!(!g.rtss);
     }
 }

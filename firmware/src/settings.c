@@ -1,4 +1,5 @@
 #ifndef _WIN32
+#define _DEFAULT_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
 
@@ -9,7 +10,10 @@
 #include <string.h>
 
 #ifndef _WIN32
+#include <arpa/inet.h>
 #include <dirent.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
 #include <sys/utsname.h>
 #include <time.h>
 #include <unistd.h>
@@ -47,7 +51,9 @@ static void set_defaults(void)
     g_cfg.gaming_auto_open   = true;
     g_cfg.gaming_full_bright = false;
     g_cfg.gaming_fps_window  = 1;
+    g_cfg.gaming_summary     = true;
     g_cfg.lan_token[0]       = '\0';
+    g_cfg.primary_pc[0]      = '\0';
 }
 
 void dp_settings_init(void)
@@ -90,8 +96,11 @@ void dp_settings_init(void)
         else if (strcmp(k, "gaming_auto_open") == 0) g_cfg.gaming_auto_open = (val != 0);
         else if (strcmp(k, "gaming_full_bright") == 0) g_cfg.gaming_full_bright = (val != 0);
         else if (strcmp(k, "gaming_fps_window") == 0 && val >= 0 && val <= 2) g_cfg.gaming_fps_window = val;
+        else if (strcmp(k, "gaming_summary") == 0) g_cfg.gaming_summary = (val != 0);
         else if (strcmp(k, "lan_token") == 0) {
             snprintf(g_cfg.lan_token, sizeof(g_cfg.lan_token), "%s", raw_v);
+        } else if (strcmp(k, "primary_pc") == 0) {
+            snprintf(g_cfg.primary_pc, sizeof(g_cfg.primary_pc), "%s", raw_v);
         }
     }
     fclose(fp);
@@ -126,7 +135,9 @@ void dp_settings_save(void)
     fprintf(fp, "gaming_auto_open=%d\n", g_cfg.gaming_auto_open ? 1 : 0);
     fprintf(fp, "gaming_full_bright=%d\n", g_cfg.gaming_full_bright ? 1 : 0);
     fprintf(fp, "gaming_fps_window=%d\n", g_cfg.gaming_fps_window);
+    fprintf(fp, "gaming_summary=%d\n", g_cfg.gaming_summary ? 1 : 0);
     fprintf(fp, "lan_token=%s\n", g_cfg.lan_token);
+    fprintf(fp, "primary_pc=%s\n", g_cfg.primary_pc);
     fclose(fp);
 }
 
@@ -361,6 +372,24 @@ void dp_read_board_sys_diag(dp_board_sys_diag_t *out)
         }
         fclose(fwl);
     }
+
+    /* Indirizzo IPv4 attuale di wlan0 (vuoto se Wi-Fi non collegato) */
+    struct ifaddrs *iflist = NULL;
+    if (getifaddrs(&iflist) == 0) {
+        for (struct ifaddrs *it = iflist; it; it = it->ifa_next) {
+            if (!it->ifa_name || strcmp(it->ifa_name, "wlan0") != 0) continue;
+            if (!it->ifa_addr || it->ifa_addr->sa_family != AF_INET) continue;
+            const struct sockaddr_in *sin = (const struct sockaddr_in *)(const void *)it->ifa_addr;
+            uint32_t hip = ntohl(sin->sin_addr.s_addr);
+            if (hip == 0 || (hip >> 16) == 0xA9FEu) continue;
+            inet_ntop(AF_INET, &sin->sin_addr, out->wifi_ip, (socklen_t)sizeof(out->wifi_ip));
+            break;
+        }
+        freeifaddrs(iflist);
+    }
+
+    /* Stato SSH: su Buildroot controlla il flag /etc/desk_panel/ssh_enabled, su OpenSTLinux attivo */
+    out->ssh_enabled = is_buildroot ? (access("/etc/desk_panel/ssh_enabled", F_OK) == 0) : true;
 #else
     snprintf(out->os_name, sizeof(out->os_name), "Win32 Simulator");
     out->cpu_pct      = 6;
@@ -369,5 +398,7 @@ void dp_read_board_sys_diag(dp_board_sys_diag_t *out)
     out->ram_total_mb = 385;
     out->uptime_s     = 4820;
     out->wifi_dbm     = -49;
+    snprintf(out->wifi_ip, sizeof(out->wifi_ip), "192.168.1.135");
+    out->ssh_enabled  = false;
 #endif
 }

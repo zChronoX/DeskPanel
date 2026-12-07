@@ -1,6 +1,7 @@
 use crate::config::{is_autostart_enabled, save_config, set_autostart_enabled};
-use crate::supervise::LockExt;
 use crate::daemon::{ipc_request, DaemonShared};
+use crate::i18n::{resolve_app_lang, tr, TextKey};
+use crate::supervise::LockExt;
 
 use serde_json::json;
 use std::env;
@@ -85,6 +86,7 @@ const IDM_DISCOVER_WIFI: usize = 1002;
 const IDM_TOGGLE_PAWNIO: usize = 1003;
 const IDM_TOGGLE_AUTOSTART: usize = 1004;
 const IDM_LAUNCH_SIM: usize = 1005;
+const IDM_UPDATE_AVAILABLE: usize = 1006;
 const IDM_BOARD_WAKE: usize = 1010;
 const IDM_BOARD_AMBIENT: usize = 1011;
 const IDM_BOARD_BLACKOUT: usize = 1012;
@@ -218,85 +220,80 @@ unsafe fn show_context_menu(hwnd: HWND, sh: &Arc<DaemonShared>) {
 
     let conn = sh.connected.load(Ordering::Relaxed);
     let tgt = sh.active_target.lock_ok().clone();
+    let (cpu_t, dark_board, lang_cfg) = {
+        let g = sh.cfg.lock_ok();
+        (g.cpu_temp, g.board.theme == 1, g.app_lang)
+    };
+    let lang = resolve_app_lang(lang_cfg);
+
+    let upd = sh.app_update.lock_ok().clone();
+    if upd.state == "available" && !upd.latest_version.is_empty() {
+        let upd_txt = format!("{} {}", tr(lang, TextKey::TrayUpdateAvailableFmt), upd.latest_version);
+        let upd_w = to_wide(&upd_txt);
+        let _ = AppendMenuW(hmenu, MF_STRING, IDM_UPDATE_AVAILABLE, PCWSTR(upd_w.as_ptr()));
+        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+    }
+
     let status_txt = if conn {
-        format!("Stato: Connesso ({})", tgt)
+        format!("{} ({})", tr(lang, TextKey::TrayConnectedFmt), tgt)
     } else {
-        format!("Stato: Ricerca Board ({})", tgt)
+        format!("{} ({})", tr(lang, TextKey::TraySearchingFmt), tgt)
     };
     let status_w = to_wide(&status_txt);
     let _ = AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, PCWSTR(status_w.as_ptr()));
     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
 
-    let _ = AppendMenuW(
-        hmenu,
-        MF_STRING,
-        IDM_OPEN_SETTINGS,
-        w!("Impostazioni Desk Panel..."),
-    );
+    let open_w = to_wide(tr(lang, TextKey::TrayOpenSettings));
+    let _ = AppendMenuW(hmenu, MF_STRING, IDM_OPEN_SETTINGS, PCWSTR(open_w.as_ptr()));
     let _ = SetMenuDefaultItem(hmenu, IDM_OPEN_SETTINGS as u32, 0);
 
-    let _ = AppendMenuW(
-        hmenu,
-        MF_STRING,
-        IDM_DISCOVER_WIFI,
-        w!("Cerca Board sulla rete Wi-Fi"),
-    );
+    let disc_w = to_wide(tr(lang, TextKey::TrayDiscoverWifi));
+    let _ = AppendMenuW(hmenu, MF_STRING, IDM_DISCOVER_WIFI, PCWSTR(disc_w.as_ptr()));
 
     if find_simulator_exe().is_some() {
-        let _ = AppendMenuW(
-            hmenu,
-            MF_STRING,
-            IDM_LAUNCH_SIM,
-            w!("Avvia Simulatore 800×480"),
-        );
+        let sim_w = to_wide(tr(lang, TextKey::TrayLaunchSim));
+        let _ = AppendMenuW(hmenu, MF_STRING, IDM_LAUNCH_SIM, PCWSTR(sim_w.as_ptr()));
     }
 
     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
 
     // Controlli rapidi display Board dalla Tray
-    let (cpu_t, dark_board) = {
-        let g = sh.cfg.lock_ok();
-        (g.cpu_temp, g.board.theme == 1)
-    };
-    let _ = AppendMenuW(hmenu, MF_STRING, IDM_BOARD_WAKE, w!("Sveglia Display Board"));
-    let _ = AppendMenuW(
-        hmenu,
-        MF_STRING,
-        IDM_BOARD_AMBIENT,
-        w!("Manda in Orologio StandBy"),
-    );
-    let _ = AppendMenuW(
-        hmenu,
-        MF_STRING,
-        IDM_BOARD_BLACKOUT,
-        w!("Spegni Schermo Board (0%)"),
-    );
+    let wake_w = to_wide(tr(lang, TextKey::TrayBoardWake));
+    let _ = AppendMenuW(hmenu, MF_STRING, IDM_BOARD_WAKE, PCWSTR(wake_w.as_ptr()));
+    let amb_w = to_wide(tr(lang, TextKey::TrayBoardAmbient));
+    let _ = AppendMenuW(hmenu, MF_STRING, IDM_BOARD_AMBIENT, PCWSTR(amb_w.as_ptr()));
+    let blk_w = to_wide(tr(lang, TextKey::TrayBoardBlackout));
+    let _ = AppendMenuW(hmenu, MF_STRING, IDM_BOARD_BLACKOUT, PCWSTR(blk_w.as_ptr()));
+    let dark_w = to_wide(tr(lang, TextKey::TrayDarkBoard));
     let _ = AppendMenuW(
         hmenu,
         MF_STRING | if dark_board { MF_CHECKED } else { MF_UNCHECKED },
         IDM_TOGGLE_DARK_BOARD,
-        w!("Tema Scuro sulla Board"),
+        PCWSTR(dark_w.as_ptr()),
     );
 
     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
 
+    let pawn_w = to_wide(tr(lang, TextKey::TrayPawnIo));
     let _ = AppendMenuW(
         hmenu,
         MF_STRING | if cpu_t { MF_CHECKED } else { MF_UNCHECKED },
         IDM_TOGGLE_PAWNIO,
-        w!("Temperatura CPU (PawnIO)"),
+        PCWSTR(pawn_w.as_ptr()),
     );
 
     let autostart = is_autostart_enabled();
+    let auto_w = to_wide(tr(lang, TextKey::TrayAutostart));
     let _ = AppendMenuW(
         hmenu,
         MF_STRING | if autostart { MF_CHECKED } else { MF_UNCHECKED },
         IDM_TOGGLE_AUTOSTART,
-        w!("Avvia automaticamente con Windows"),
+        PCWSTR(auto_w.as_ptr()),
     );
 
     let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
-    let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, w!("Esci"));
+    let exit_w = to_wide(tr(lang, TextKey::TrayExit));
+    let _ = AppendMenuW(hmenu, MF_STRING, IDM_EXIT, PCWSTR(exit_w.as_ptr()));
 
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
@@ -312,6 +309,7 @@ unsafe extern "system" fn tray_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     static mut CUR_CONN: Option<bool> = None;
+    static CUR_TIP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
     static mut CUR_ICON: HICON = HICON(std::ptr::null_mut());
     static mut PC_SLEEPING: bool = false;
 
@@ -377,6 +375,7 @@ unsafe extern "system" fn tray_wnd_proc(
             if let Some(sh) = GLOBAL_SHARED.get() {
                 match id {
                     IDM_OPEN_SETTINGS => sh.open_settings_window(),
+                    IDM_UPDATE_AVAILABLE => sh.open_settings_on_page(7),
                     IDM_DISCOVER_WIFI => {
                         let _ = ipc_request(&json!({"op": "discover_now"}));
                         sh.force_reconnect.store(true, Ordering::Relaxed);
@@ -431,10 +430,31 @@ unsafe extern "system" fn tray_wnd_proc(
                     return LRESULT(0);
                 }
                 let conn = sh.connected.load(Ordering::Relaxed);
-                if CUR_CONN != Some(conn) {
-                    CUR_CONN = Some(conn);
-                    let new_icon = build_tray_hicon(conn);
+                let lang = resolve_app_lang(sh.cfg.lock_ok().app_lang);
+                let upd = sh.app_update.lock_ok().clone();
+                let mut tip = if conn {
                     let tgt = sh.active_target.lock_ok().clone();
+                    format!("{} ({})", tr(lang, TextKey::TrayTipConnectedFmt), tgt)
+                } else {
+                    tr(lang, TextKey::TrayTipWaiting).to_string()
+                };
+                if upd.state == "available" && !upd.latest_version.is_empty() {
+                    tip.push_str(&format!(
+                        " · {} {}",
+                        tr(lang, TextKey::TrayUpdateAvailableFmt),
+                        upd.latest_version
+                    ));
+                }
+                let need_update = {
+                    let prev_tip = CUR_TIP.lock_ok();
+                    CUR_CONN != Some(conn) || prev_tip.as_deref() != Some(tip.as_str())
+                };
+                if need_update {
+                    let new_icon = if CUR_CONN != Some(conn) || CUR_ICON.0.is_null() {
+                        build_tray_hicon(conn)
+                    } else {
+                        CUR_ICON
+                    };
                     let mut nid = NOTIFYICONDATAW {
                         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
                         hWnd: hwnd,
@@ -443,17 +463,14 @@ unsafe extern "system" fn tray_wnd_proc(
                         hIcon: new_icon,
                         ..Default::default()
                     };
-                    let tip = if conn {
-                        format!("Desk Panel MP157 — Connesso ({})", tgt)
-                    } else {
-                        "Desk Panel MP157 — In attesa board".to_string()
-                    };
                     fill_tip(&mut nid.szTip, &tip);
                     let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
-                    if !CUR_ICON.0.is_null() {
+                    if new_icon != CUR_ICON && !CUR_ICON.0.is_null() {
                         let _ = DestroyIcon(CUR_ICON);
                     }
+                    CUR_CONN = Some(conn);
                     CUR_ICON = new_icon;
+                    *CUR_TIP.lock_ok() = Some(tip);
                 }
             }
             LRESULT(0)
@@ -516,7 +533,8 @@ pub fn run_win32_tray_loop(shared: Arc<DaemonShared>) {
             hIcon: init_icon,
             ..Default::default()
         };
-        fill_tip(&mut nid.szTip, "Desk Panel MP157 — Avvio in corso...");
+        let start_lang = resolve_app_lang(shared.cfg.lock_ok().app_lang);
+        fill_tip(&mut nid.szTip, tr(start_lang, TextKey::TrayTipStarting));
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
         let _ = SetTimer(hwnd, 1, 900, None);
 

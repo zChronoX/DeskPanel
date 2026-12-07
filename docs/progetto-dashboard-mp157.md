@@ -36,7 +36,9 @@
 
 **Lotti A–F (`v1.2.0`, 3–4 dicembre): codice, asset, installer Windows e immagine Buildroot minimale completati, pronti per le prove finali e la release.** Dettagli, script dei 6 commit e checklist nella sezione 8.
 
-**Buildroot sulla board (4 dicembre):** l'immagine `v1.2.0` è scritta sulla SanDisk 32 GB. **Wi-Fi permanente [verificato sulla board]** dopo la correzione del driver `brcmfmac` (sezione 8, Lotto F): firmware caricato a 4,6 s, `wlan0` su "Powerline 1" con IP `192.168.1.135`. **Da fare:** la prova completa della sezione 10 su Buildroot (avvio, schermate, PC, CPU/RAM) e le prove dal vivo dei lotti A–E (checklist nella sezione 8). Revisione del codice del 4 dicembre: sezione 7.1.
+**Buildroot sulla board (4 dicembre):** l'immagine `v1.2.0` è scritta sulla SanDisk 32 GB. **Wi-Fi permanente [verificato sulla board]** dopo la correzione del driver `brcmfmac` (sezione 8, Lotto F): firmware caricato a 4,6 s, `wlan0` su "Powerline 1" con IP `192.168.1.135`. **Da fare:** la prova completa della sezione 10 su Buildroot e le prove hardware dei lotti A–K. Revisione del codice del 4 dicembre: sezione 7.1.
+
+**Lotti G–K (`v1.3.0`, 5–6 dicembre): implementati e verificati su PC/WSL, pronti per la code review e le prove su hardware.** Comprende prima configurazione guidata via USB (CN7) con SSH spento di default (G), `DIRTYFB` a rettangoli su DRM ruotato + script di misura CPU (H), auto-aggiornamento app da GitHub verificato SHA-256 + UI bilingue IT/EN (I), riepilogo partita + notifiche sperimentali in sola lettura spente di default (J), e supporto fino a 2 PC insieme con standby a 2 s (K). Specifica, stati di ogni lotto e checklist unica delle prove reali in `docs/piano-lotti-G-K.md`.
 
 ---
 
@@ -123,9 +125,10 @@ scripts/         build-all.ps1, deploy-board.ps1, run-simulator.ps1
 
 ### 3.2 Protocollo (TCP :7777, una riga JSON per messaggio)
 
-- **PC → board**, ogni 0,5 s (configurabile 0,5 / 1 / 2 s): `v`, `host`, `ts`, `tz_off`, `token`, `cpu` (load, freq_mhz, temp, cores[]), `ram`, `gpu`, `net` (up/down, ping_ms), `disk`, `battery`, `media` (app, title, artist, playing, pos_s, dur_s, art_id, art_rgb, art_b64 solo al cambio, vol_id, vol), `weather`, `audio[]`, `shortcuts[]`.
-- **PC → board, comandi:** `set_board_cfg` (impostazioni), `power_ctl` (standby / buio / risveglio).
-- **Board → PC, comandi:** `board_state`, `media` (play_pause / next / prev), `audio` (volume / muto per canale), `shortcut` (ID dell'azione), `open_web_config`.
+- **PC → board**, ogni 0,5 s (configurabile 0,5 / 1 / 2 s, oppure 2 s senza copertine/RTSS/processi/notifiche quando `standby: true`): `v`, `host`, `ts`, `tz_off`, `idle_s` (opzionale, secondi dall'ultimo input Windows), `token`, `cpu` (load, freq_mhz, temp, cores[]), `ram`, `gpu`, `net` (up/down, ping_ms), `disk`, `battery`, `media` (app, title, artist, playing, pos_s, dur_s, art_id, art_rgb, art_b64 solo al cambio, vol_id, vol), `weather`, `audio[]`, `shortcuts[]`, `gaming`, `gaming_summary` (opzionale, una volta a fine sessione ≥ 60 s con `id`), `notify` (opzionale, `id`, `app`, `title`, `body`, `kind`).
+- **PC → board, comandi:** `set_board_cfg` (impostazioni, inclusi `gaming_summary` e `primary_pc`, accettati da entrambi i PC se collegati in 2), `power_ctl` (standby / buio / risveglio), `fw_begin`/`fw_chunk`/`fw_commit` (OTA con SHA-256 e token obbligatorio); opzionali su Buildroot: `wifi_scan`, `set_wifi` (`ssid`, `psk`), `set_ssh` (`enabled`, `password` solo se `enabled`), accettati solo da `usb0` (con verifica interfaccia locale e subnet peer) oppure con token LAN valido (su OpenSTLinux rispondono `state:"unsupported"`).
+- **Board → PC, comandi:** `board_state` (per-slot: impostazioni + campi multi-PC opzionali `standby`, `pc_count`, `active_pc`, `primary_pc`, `other_pc`, `other_pc_active`, `other_pc_gaming`), `board_diag` (per-slot, con campi opzionali `wifi_ip` e `ssh_enabled`), `media` (play_pause / next / prev, solo al PC attivo), `audio` (volume / muto per canale, solo al PC attivo), `shortcut` (ID dell'azione, solo al PC attivo), `open_web_config` (solo al PC attivo), `detail_open`/`detail_close` (solo al PC attivo), `error` (`code:"max_agents"` se si collega un 3° PC), `wifi_scan_result` (`nets[]`), `wifi_status` (`state`, `ip`/`reason`), `ssh_status` (`state`, `enabled`, `reason`), `fw_status`.
+- **Multi-PC:** la board accetta fino a 2 connessioni TCP simultanee identificate da `host` (ciascuna con timeout di inattività 8 s); un eventuale 3° agent riceve l'errore `max_agents` e viene chiuso. Un solo agent (anche senza `idle_s`) continua a funzionare come prima.
 - **Discovery:** il PC manda `DESKPANEL_DISCOVER_V1` in UDP broadcast sulla porta 7777; la board risponde con `{"discover":"desk_panel_mp157","host":...,"port":7777,"v":1}`.
 - **Token LAN** opzionale (max 22 caratteri sicuri): se impostato, la board scarta i messaggi senza token.
 - La board ritiene **morta la connessione dopo 8 s senza dati** (vedi sezione 6) e l'agent si ricollega da solo.
@@ -166,9 +169,18 @@ La SD **non va formattata** prima del flash.
 
 VS Code con l'estensione Serial Monitor (PuTTY non è installato): porta COM12, 115200, **Line ending = New Line** (con `None` la board non riceve l'Invio). Login `root`.
 
-### 4.3 Wi-Fi permanente
+### 4.3 Wi-Fi permanente e prima configurazione guidata via USB (`CN7`)
 
-Dalla console seriale (la rete si riavvia, una sessione SSH cadrebbe):
+**Via app Windows (procedura guidata, consigliata su Buildroot `v1.3.0+`):**
+1. Collega l'alimentazione su `CN6` e il cavo USB-C dati su `CN7`: Buildroot avvia la rete USB RNDIS (`usb0` su `192.168.7.1`, PC `192.168.7.2`) e l'agent trova la board anche senza Wi-Fi configurato.
+2. Quando la board collegata via USB non ha ancora un `wifi_ip`, l'app apre automaticamente la **procedura guidata in 5 passi** (sempre riapribile da *Board → Configura la board*):
+   - scansione e selezione rete Wi-Fi 2,4 GHz (`wifi_scan` / `set_wifi` validati ed eseguiti senza shell);
+   - generazione/salvataggio del **codice di sicurezza LAN**;
+   - attivazione/disattivazione sicura di **SSH (Dropbear, spento di default su Buildroot pubblica)** impostando una password `root` dedicata (`set_ssh`, validata sul PC e scritta direttamente in hash SHA-512 in `/etc/shadow` sulla board);
+   - verifica connessione Wi-Fi prima di scollegare `CN7`.
+3. Per modificare in seguito l'accesso SSH (spegnere/accendere Dropbear o cambiare password), usa l'interruttore **Accesso SSH (sviluppatori)** nella pagina *Sistema* dell'app (richiede connessione USB oppure codice di sicurezza LAN configurato).
+
+**Via console seriale (`CN11`, metodo manuale su OpenSTLinux o emergenza):**
 ```
 /home/root/desk_panel/setup_wifi.sh "Powerline 1" "PASSWORD"
 ```
@@ -555,16 +567,25 @@ git commit -m "lotto F: immagine Buildroot STM32MP157F-DK2, Wi-Fi brcmfmac a mod
 
 ---
 
+### Lotti G–K (`v1.3.0`, completati su PC/WSL — pronti per code review e prove hardware)
+
+Specifica completa, stati per singolo lotto, istantanee `git write-tree` e **checklist unica delle prove su hardware reale** in **`docs/piano-lotti-G-K.md`**:
+- **G** prima configurazione sicura: rete USB `usb0` su CN7, procedura guidata 5 passi nell'app (Wi-Fi, codice di sicurezza, SSH), SSH spento di default nell'immagine pubblica (`S50dropbear` + `set_ssh` senza shell);
+- **H** CPU della board: script `scripts/perf-bench.sh` / `Measure-BoardCpu.ps1` + driver DRM con supporto `drmModeDirtyFB(..., &clip, 1)` limitato all'area ruotata effettiva + riduzione invalidazioni LVGL inutili (in attesa della misura reale sulla board);
+- **I** aggiornamento automatico dell'app da GitHub (con consenso utente e verifica SHA-256 obbligatoria sul `digest` asset, più OTA opzionale board), app bilingue IT/EN (`i18n.rs`), installer IT/EN e `README.md`/`README.it.md`;
+- **J** riepilogo partita (`gaming_summary` per sessioni `>= 60 s`) e notifiche Windows in sola lettura (dopo prova tecnica J2 su Build `26300.10075`: scelta opzione B su `wpndatabase.db` via `winsqlite3.dll`, zero privilegi admin, marcata *sperimentale* e **spenta di default**);
+- **K** due PC insieme con arbitrato puro (`pc_select`), standby leggero a `2 s`, cambio manuale da Home (`2 PC`), scelta *PC principale* in *Board* e rifiuto del terzo collegamento (`max_agents`).
+
+Esclusi: firma a pagamento dell'installer, configurazione via Bluetooth (sostituita dalla rete USB su CN7).
+
 ## 9. To Do / To Test (idee non ancora approvate per l'implementazione)
 
-- **CPU della board vicina al budget** *(To Test)*: 27% di un core già sulla Home, con il 13% del tempo di sistema in kernel. Capire dove va (rotazione software dell'intero frame, `DIRTYFB` a ogni frame, ridisegni continui di LVGL) e ridurla prima di aggiungere le schermate nuove (Gaming, Processi).
-- **Riepilogo della partita**: alla chiusura del gioco, per qualche secondo, FPS medi, 1% low, temperature massime e durata. *(To Test, approvata come idea)*
-- **Luminosità piena in gioco** anche con la modalità notte. *(To Test; l'interruttore è già nella tavola Gaming dell'app)*
-- Cambio dispositivo di uscita audio (cuffie / casse): Windows non ha un'API ufficiale, servirebbe un'interfaccia non documentata.
-- Collegamento solo USB (gadget NCM su CN7) come alternativa al Wi-Fi.
-- Fisso e portatile insieme: priorità tra i due PC.
-- Cortex-M4: LED di stato, pulsanti, ventola PWM.
-- Supporto/case per la board sulla scrivania.
+- **Verifica hardware `v1.3.0` su board reale e due PC**: esecuzione completa della checklist finale in `docs/piano-lotti-G-K.md` (flash Buildroot pubblica, wizard USB, misure `perf-bench.sh` pre/post Lotto H, auto-update reale da tag di prova, riepilogo partita, notifiche sperimentali, fisso + portatile in Lotto K).
+- **Cambio dispositivo di uscita audio (cuffie / casse)**: Windows non ha un'API ufficiale documentata, servirebbe un'interfaccia COM non documentata.
+- **Collegamento solo USB permanente (CN7)** come alternativa al Wi-Fi (oggi `usb0` funziona già per la configurazione iniziale e come ripiego).
+- **Cortex-M4**: LED di stato, pulsanti, ventola PWM.
+- **Supporto/case** per la board sulla scrivania.
+- **Coming soon** (idee approvate, non pianificate): riquadri **Home Assistant** (mancano i dispositivi per provarli), **shortcut in base all'app in primo piano**, **Timer / Pomodoro** sull'orologio ambient.
 
 ---
 

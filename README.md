@@ -3,7 +3,12 @@
 
   <br />
 
+  **English** · [Italiano](README.it.md)
+
+  <br /><br />
+
   [![CI Build](https://img.shields.io/github/actions/workflow/status/zChronoX/DeskPanel/build.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=Build)](https://github.com/zChronoX/DeskPanel/actions)
+  [![Version](https://img.shields.io/badge/Version-v1.3.0-0A6CF0?style=flat-square)](docs/piano-lotti-G-K.md)
   [![Hardware](https://img.shields.io/badge/Target-STM32MP157F--DK2-0A6CF0?style=flat-square&logo=stmicroelectronics&logoColor=white)](https://www.st.com/en/evaluation-tools/stm32mp157f-dk2.html)
   [![Firmware](https://img.shields.io/badge/Firmware-C11%20%C2%B7%20LVGL%20v9.2-1E293B?style=flat-square&logo=c&logoColor=white)](firmware/)
   [![PC Agent](https://img.shields.io/badge/Windows%20Agent-Rust%20Native-D97714?style=flat-square&logo=rust&logoColor=white)](pc-agent/)
@@ -11,33 +16,33 @@
   [![License](https://img.shields.io/badge/License-MIT-634EE8?style=flat-square)](LICENSE)
 
   <p align="center">
-    <strong>Dashboard hardware da scrivania in stile <em>Liquid Glass</em> per monitoraggio PC, mixer audio per-app, controllo multimediale e shortcuts touch su STM32MP157F-DK2.</strong>
+    <strong>A <em>Liquid Glass</em> hardware desktop dashboard for real-time PC monitoring, per-app audio mixing, media control and touch shortcuts on STM32MP157F-DK2.</strong>
   </p>
 </div>
 
 ---
 
-## Panoramica
+## Overview
 
-**Desk Panel MP157** trasforma la scheda **STM32MP157F-DK2** (dual Cortex-A7 + display capacitivo MIPI-DSI da 4" `800×480`) in un pannello da scrivania indipendente, reattivo e curato nei dettagli tipografici, abbinato a un **servizio nativo Windows 11 scritto in Rust**.
+**Desk Panel MP157** turns the **STM32MP157F-DK2** development kit (dual ARM Cortex-A7 + 4" `800×480` capacitive MIPI-DSI display) into a standalone, responsive desktop companion paired with a **native Windows 11 background service written in Rust**.
 
-L'interfaccia adotta un linguaggio visivo **Liquid Glass** progettato specificamente per restare leggerissimo sull'hardware embedded: fondali atmosferici pre-renderizzati (zero *gaussian blur* per frame), font **Google Sans Flex** (`Light 300`, `Regular 400`, `Medium 500` con cifre tabulari `tnum`), icone vettoriali supersampled `A8` e 6 palette cromatiche in variante **Chiara**, **Scura** e **Automatica** (sincronizzata con la modalità notte).
+The UI uses a custom **Liquid Glass** design language engineered to stay lightweight on embedded hardware: pre-rendered atmospheric backdrops (zero per-frame Gaussian blur), rotated DRM dirty-rectangle clipping, **Google Sans Flex** typography (`ExtraLight 200`, `Light 300`, `Regular 400` with tabular figures `tnum`), supersampled `A8` vector icons, and 6 accent palettes across **Light**, **Dark**, and **Automatic** (night-schedule synced) themes.
 
 ---
 
-## Galleria Interfaccia
+## Interface Gallery
 
-### Dashboard Embedded (`800×480` · C11 + LVGL v9.2)
+### Embedded Dashboard (`800×480` · C11 + LVGL v9.2)
 
-| Home — Tema Chiaro (*Ghiaccio*) | Musica — Cover reale & Tinta adattiva |
+| Home — Light Theme (*Ice*) | Music — Album Art & Adaptive Tint |
 | :---: | :---: |
 | ![Home Light](assets/preview-home-light.png) | ![Music Dark](assets/preview-music-dark.png) |
-| **Dettaglio 60s CPU — Top 5 processi & Thread** | **Dettaglio 60s GPU — Top 5 VRAM & *Borgogna*** |
+| **60s CPU Detail — Top 5 Processes & Threads** | **60s GPU Detail — Top 5 VRAM & *Burgundy*** |
 | ![CPU Detail](assets/preview-cpu-detail.png) | ![GPU Detail](assets/preview-gpu-detail.png) |
-| **Schermata Gaming — FPS & Frametime (RTSS)** | **Impostazioni Board — Touch & Notte** |
+| **Gaming Screen — FPS & Frametime (RTSS)** | **Board Settings — Touch & Night Schedule** |
 | ![Gaming Dark](assets/preview-gaming-dark.png) | ![Board Settings](assets/preview-settings-board.png) |
 
-### Applicazione Desktop Windows (`Rust` + `egui` · 8 Pagine *Liquid Glass* + *Material 3*)
+### Windows Desktop Settings App (`Rust` + `egui` · Bilingual EN/IT · 8 Pages)
 
 <div align="center">
   <img src="assets/preview-desktop-app.png" alt="Desk Panel Desktop Settings App" width="92%" />
@@ -45,168 +50,156 @@ L'interfaccia adotta un linguaggio visivo **Liquid Glass** progettato specificam
 
 ---
 
-## Caratteristiche Principali
+## Key Features
 
-- **7 Schermate Swipe (Dock da 7 icone) + Vista Dettaglio 60s + Impostazioni**:
-  - **Home**: ora/data, stato connessione, meteo sintetico, mini-player con copertina, gauge ad arco `270°` per CPU e GPU, barre RAM/VRAM, traffico di rete con **Ping RTT (`ms`)** in tempo reale e utilizzo disco sommato sui dischi fisici.
-  - **Dettaglio 60 secondi (Tap su CPU o GPU)**: grafico storico a doppia serie (carico `%` e temperatura `°C`), statistiche *Min / Media / Picco*, **barre individuali dei thread CPU** / telemetria GPU (Potenza `W`, VRAM, Clock `MHz`, Ventola `%`) e **Top 5 processi CPU o VRAM NVIDIA** raccolti su domanda solo mentre la vista è aperta.
-  - **Musica + Copertina, Seek & Tinta Adattiva**: integrazione diretta con WinRT GSMTC (*Spotify*, *YouTube* e *YouTube Music*), controllo persistente anti-farfallio della copertina per 6 s al cambio brano, upscaling morbido per miniature piccole, barra interattiva **Seek** (`TryChangePlaybackPositionAsync`) e solo slider volume dell'app attiva.
-  - **Audio Deck CoreAudio**: mixer multi-canale verticale adattivo (mostra solo **Master** e applicazioni effettivamente attive) con fader a pillola e **pulsante muto con icona altoparlante**.
-  - **Meteo Open-Meteo per Coordinate**: ricerca città univoca con latitudine/longitudine, condizioni attuali, 4 tessere uniformi (*Umidità*, *Vento + direzione*, *Pioggia %*, *Alba · Tramonto*), **prossime ore** e previsioni a **5 giorni con probabilità di pioggia**.
-  - **Shortcuts Touch (8 Azioni)**: griglia `4×2` personalizzabile dall'app PC con **16 icone A8**, etichette categoria discrete, apertura siti/app e azioni di sistema (*Muto Master*, ***Muto Microfono***, *Play/Pausa*, *Screenshot*, *Blocca PC*, *Gestione attività*).
-  - **Gaming (RTSS Solo Lettura)**: FPS istantanei, media configurabile (`5 s` / `30 s` / `Sessione`), `1% low`, **grafico frametime 60 s**, nome gioco e durata sessione da `RTSSSharedMemoryV2` (con fallback CPU/GPU senza RTSS), apertura/chiusura automatica all'avvio del gioco e **luminosità piena in gioco** opzionale.
-  - **Modalità Notte, Orologio Ambient & Tasti Fisici DK2**: fascia oraria programmata (`23:00 -> 07:00`), tema **Automatico** (`Chiaro`/`Scuro` al cambio giorno/notte), attenuazione backlight MIPI-DSI, **`USER1`** configurabile (*Muto Master* o *Muto Microfono* con OSD) e **`USER2`** (*StandBy → Buio `0%`*).
-- **Servizio Windows Nativo in Rust (`desk_panel_agent.exe` `v1.2.1`)**:
-  - Architettura a doppio livello: in background gira come puro processo Win32 nella **System Tray** (`0%` GPU); cliccando sull'icona (o *App PC* sulla board) si apre la nuova interfaccia desktop a **8 pagine** (`Panoramica`, `Board`, `Aspetto`, `Schermo`, `Meteo`, `Azioni`, `Gaming`, `Sistema`) in stile *Liquid Glass* + *Material 3* con **Google Sans Flex**.
-  - **Pagina Board & Aggiornamento Firmware via LAN (`:7777`)**: diagnostica live della STM32MP157F-DK2 (`CPU`, `SoC °C`, `RAM`, `uptime`, `Wi-Fi dBm`), pulsanti *Riavvia pannello* / *Riavvia board* e invio **OTA verificato SHA-256** del binario `desk_panel` incluso nell'app (richiede il **codice di sicurezza LAN**, pagina *Sistema*).
-  - **Sincronizzazione Automatica con Monitor PC & `Win+L`**: allinea lo schermo della board al blocco di Windows o alla sospensione del monitor.
-  - **Compatibilità Anti-Cheat & Attività Pianificata senza UAC ripetuti**: l'helper opzionale *LibreHardwareMonitor + PawnIO* è **spento di default**; alla prima attivazione crea una sola volta tramite UAC l'attività pianificata protetta `DeskPanel CPU Temp` (eseguibile poi senza prompt UAC).
-- **Wi-Fi a Cavo Singolo, Auto-Discovery UDP (`:7777`) & Codice di Sicurezza LAN**:
-  - Sulla scrivania basta **un solo cavo USB-C** (`CN6`): discovery UDP raggruppato per host con fallback Wi-Fi ↔ USB (`CN7`), sincronizzazione `< 40 ms` e **codice di sicurezza LAN** (facoltativo per i dati, obbligatorio per aggiornare il firmware via rete).
+- **7 Swipe Screens (7-icon Dock) + 60s Detail Views + Board Settings**:
+  - **Home**: clock/date, connection state, weather summary, mini media player with cover art, `270°` arc gauges for CPU & GPU, RAM/VRAM progress bars, network throughput with real-time **Ping RTT (`ms`)**, and aggregated physical disk activity.
+  - **60-Second Detail Views (Tap CPU or GPU card)**: dual-series history chart (load `%` and temperature `°C`), *Min / Avg / Peak* summary, **per-core CPU load bars** / GPU telemetry (`W`, VRAM, clock `MHz`, fan `%`), and **Top 5 CPU or NVIDIA VRAM processes** polled on demand only while open.
+  - **Music + Cover Art, Seek & Adaptive Tint**: native WinRT GSMTC integration (*Spotify*, *YouTube*, *YouTube Music*), 6 s anti-flicker cover stability across track changes, smooth upscaling for small thumbnails, interactive **Seek bar** (`TryChangePlaybackPositionAsync`), and active app volume slider.
+  - **CoreAudio Mixer Deck**: adaptive vertical multi-channel mixer (shows **Master** and active audio sessions) with pill faders and speaker mute toggles.
+  - **Coordinate-Locked Open-Meteo Weather**: unambiguous city search saved by latitude/longitude, 4 uniform metric tiles (*Humidity*, *Wind + direction*, *Rain %*, *Sunrise · Sunset*), **hourly outlook**, and **5-day forecast**.
+  - **Touch Shortcuts (8 Tiles)**: customizable `4×2` grid from the PC app with **16 A8 icons**, websites/app launchers, and Windows system actions (*Mute Master*, *Mute Mic*, *Play/Pause*, *Screenshot*, *Lock PC*, *Task Manager*).
+  - **Gaming Monitor (Read-Only RTSS) + Post-Game Summary**: real-time FPS, configurable average (`5 s` / `30 s` / `Session`), `1% low`, **60s frametime chart**, active game name and session duration from `RTSSSharedMemoryV2` (plus CPU/GPU fallback without RTSS), auto-switch on game launch, optional full brightness in game, and a **10s floating post-game summary card** (`>= 60 s` sessions) on exit.
+  - **Dual-PC Auto-Switching**: connect up to **2 PCs simultaneously** (desktop + laptop) with automatic arbitration (manual tap on Home `2 PC` pill > active game > most recent input `idle_s` with 10 s hysteresis > configurable Primary PC) and low-overhead `2 s` standby for the inactive PC.
+  - **Read-Only Windows Notifications *(Experimental, OFF by default)***: optional 6s top banner (queue max 3, swipe-up dismiss) reading toast events from `wpndatabase.db` in read-only mode (zero admin rights), per-app allowlist, app-only privacy mode, quiet during Night/Gaming, and a single *Mute mic* action for calls.
+  - **Night Schedule, Ambient Clock & DK2 Physical Keys**: configurable quiet hours (`23:00 -> 07:00`), **Automatic** Light/Dark switching, MIPI-DSI backlight dimming, configurable **`USER1`** (*Mute Master* or *Mute Mic* with OSD), and **`USER2`** (*Ambient Clock → Blackout `0%`*).
+- **Native Windows Service in Rust (`desk_panel_agent.exe`)**:
+  - Two-tier architecture: runs quietly in the Windows **System Tray** (`0%` GPU); opening Settings launches the **8-page desktop window** (`Overview`, `Board`, `Appearance`, `Display`, `Weather`, `Actions`, `Gaming`, `System`) built with *Liquid Glass* + *Material 3* styling and **Google Sans Flex**.
+  - **Bilingual App (`English` / `Italiano` / `Automatic`)**: follows Windows UI language (`GetUserDefaultUILanguage`) or switches live in *System → App language*, including localized decimal separators.
+  - **SHA-256 Verified GitHub Updates**: optional startup (60 s delay) + 24 h stable release check or on-demand check in *System*, verifies the GitHub asset `digest` via SHA-256 before running the installer, and supports optional automatic board OTA (skipped during gaming).
+  - **Guided 5-Step USB First-Time Setup (`CN7`)**: scan and connect to 2.4 GHz Wi-Fi from your PC without serial console typing, generate a CSPRNG **LAN security code**, toggle **SSH (Dropbear, off by default)**, and deploy **SHA-256 verified firmware OTA**.
+  - **LAN Security & Safe Board Execution**: privileged commands (`set_wifi`, `set_ssh`, `fw_ota`) require the LAN token over Wi-Fi/Ethernet or an authenticated direct USB connection; no credentials or secrets are baked into public Buildroot images.
+  - **Windows Lock / Monitor Sleep Sync (`Win+L`)**: automatically transitions the board to Ambient Clock or blackout when Windows locks or sleeps.
+  - **Anti-Cheat Friendly CPU Temp Option**: the optional *LibreHardwareMonitor + PawnIO* helper is **off by default**; enabling it once registers the protected `DeskPanel CPU Temp` scheduled task so later runs need no UAC prompts.
 
 ---
 
-## Architettura di Sistema
+## System Architecture
 
 ```mermaid
 flowchart LR
     subgraph PC["Windows 11 PC (Ethernet / LAN)"]
         NVML["NVIDIA NVML\n(nvml.dll)"] --> AGENT
         GSMTC["WinRT GSMTC\n(Spotify / YouTube + Cover)"] --> AGENT
-        CA["CoreAudio COM\n(Mixer per-app)"] --> AGENT
-        PAWN["PawnIO Helper\n(Opzionale ON/OFF)"] -.-> AGENT
-        AGENT["Rust Background Agent\n(System Tray + IPC)"] <--> UI["Liquid Glass UI\n(Pannello Impostazioni)"]
+        CA["CoreAudio COM\n(Per-app Mixer)"] --> AGENT
+        PAWN["PawnIO Helper\n(Optional ON/OFF)"] -.-> AGENT
+        AGENT["Rust Background Agent\n(System Tray + IPC + Updater)"] <--> UI["Liquid Glass UI\n(8 Pages EN/IT)"]
     end
 
-    subgraph BOARD["STM32MP157F-DK2 (Wi-Fi 2.4 GHz)"]
-        NET["Server TCP + UDP Discovery\n(Porta 7777)"] <--> LVGL["Firmware C11 + LVGL v9.2\n(800×480 DRM/KMS + Touch + GPIO)"]
+    subgraph BOARD["STM32MP157F-DK2 (Wi-Fi 2.4 GHz / USB CN7)"]
+        NET["TCP Server + UDP Discovery\n(Port 7777 · Auth Token)"] <--> LVGL["C11 + LVGL v9.2 Firmware\n(800×480 DRM/KMS + Touch + GPIO)"]
     end
 
-    AGENT <== "TCP :7777 (JSON Stream + Sync)\nUDP :7777 (Auto-Discovery)" ==> NET
+    AGENT <== "TCP :7777 (JSON Stream + OTA + Setup)\nUDP :7777 (Auto-Discovery)" ==> NET
 ```
 
 ---
 
-## Struttura della Repository
+## Repository Structure
 
 ```text
-├── assets/                     # Banner SVG e screenshot dell'interfaccia
-├── buildroot/                  # Albero Buildroot minimale STM32MP157F-DK2 (zero logo ST, avvio rapido)
-│   ├── board/stm32mp157f-dk2/  # Frammenti U-Boot/Linux, overlay init.d/Wi-Fi e post-build.sh
-│   └── configs/                # Defconfig desk_panel_stm32mp157f_dk2_defconfig (Linux 6.6 + Bootlin)
+├── assets/                     # SVG banner and UI screenshots
+├── buildroot/                  # Minimal STM32MP157F-DK2 Buildroot external tree (zero ST logo, fast boot)
+│   ├── board/stm32mp157f-dk2/  # U-Boot/Linux fragments, init.d/Wi-Fi overlay and post-build.sh
+│   └── configs/                # desk_panel_stm32mp157f_dk2_defconfig (Linux 6.6 + Bootlin toolchain)
 ├── docs/
-│   └── progetto-dashboard-mp157.md  # Documento completo di design, hardware e note tecniche
-├── firmware/                   # Applicazione C11 + LVGL v9.2 (STM32MP157F-DK2 + Simulatore Win32)
-│   ├── cmake/                  # Toolchain file per cross-compilazione ARM Cortex-A7 (NEON hard-float)
-│   ├── dist/                   # Binario ARM statico precompilato (desk_panel) pronto al deploy
-│   ├── lib/lvgl/               # Submodule LVGL v9.2.2
-│   ├── scripts/                # Script Linux per stop Weston, setup Wi-Fi e servizio systemd
-│   ├── src/                    # Sorgenti C (UI Liquid Glass, parser JSON, OTA SHA-256, DRM/KMS + touch)
-│   └── tools/                  # Generatore font Google Sans Flex (tnum) e icone supersampled A8
+│   └── progetto-dashboard-mp157.md  # Full hardware, protocol and design specification
+├── firmware/                   # C11 + LVGL v9.2 app (STM32MP157F-DK2 + Win32 simulator)
+│   ├── cmake/                  # Cross-compilation toolchain for ARM Cortex-A7 (NEON hard-float)
+│   ├── dist/                   # Prebuilt static ARM binary (desk_panel) ready for OTA/deploy
+│   ├── lib/lvgl/               # LVGL v9.2.2 submodule
+│   ├── scripts/                # Linux service, Weston toggle, and Wi-Fi scripts
+│   ├── src/                    # C sources (Liquid Glass UI, JSON rx/tx, SHA-256 OTA, DRM/KMS + touch)
+│   ├── tests/                  # Host C unit tests (`test_drm_clip`)
+│   └── tools/                  # Google Sans Flex (`tnum`) font & supersampled A8 icon generators
 ├── installer/
-│   └── desk_panel.iss          # Script Inno Setup 6 per generare DeskPanel_Setup.exe
-├── pc-agent/                   # Servizio nativo Windows & Pannello Desktop Liquid Glass in Rust
-│   ├── assets/                 # Icona .ico multi-risoluzione e font Google Sans Flex TTF
-│   ├── pawnio-helper/          # Micro-helper opzionale .NET 8 per temperatura CPU (PawnIO)
-│   └── src/                    # Moduli Rust (daemon, gaming/RTSS, fw_ota, nvml, media, audio, weather, ui/)
-└── scripts/                    # Script PowerShell di build, simulazione rapida e deploy SSH
+│   └── desk_panel.iss          # Bilingual (EN/IT) Inno Setup 6 script for DeskPanel_Setup.exe
+├── pc-agent/                   # Native Windows Rust service & Liquid Glass settings UI
+│   ├── assets/                 # Multi-res .ico icon and Google Sans Flex TTF fonts
+│   ├── pawnio-helper/          # Optional .NET 8 CPU temperature helper (PawnIO)
+│   └── src/                    # Rust modules (daemon, i18n, updater, gaming/RTSS, fw_ota, nvml, media, audio, weather, ui/)
+└── scripts/                    # PowerShell build, CPU measurement, simulator and deploy scripts
 ```
 
 ---
 
-## Hardware e Collegamenti (`STM32MP157F-DK2`)
+## Hardware Wiring (`STM32MP157F-DK2`)
 
-| Connettore / Switch | Funzione | Utilizzo a regime sulla scrivania |
+| Connector / Switch | Purpose | Desk Operation |
 | :--- | :--- | :--- |
-| **`CN6` (`PWR_IN` USB-C)** | Alimentazione `5 V / 3 A` (cavo USB-C ↔ USB-C) | **Collegato** (unico cavo necessario in Wi-Fi) |
-| **`CN7` (`USB_OTG` USB-C)** | Programmazione microSD via STM32CubeProgrammer (DFU) | Scollegato (usato solo per il primo flash) |
-| **`CN11` (`ST-LINK` micro-USB)** | Console seriale Linux (`115200 8N1`) | Scollegato (utile solo al primo setup) |
-| **`SW1` (`BOOT0` / `BOOT2`)** | `ON / ON` (`1 / 1`) = Boot normale da microSD<br>`OFF / OFF` (`0 / 0`) = Forced USB Boot (flash DFU) | Impostato su **`ON / ON`** |
+| **`CN6` (`PWR_IN` USB-C)** | `5 V / 3 A` power input (USB-C ↔ USB-C) | **Connected** (single cable required once on Wi-Fi) |
+| **`CN7` (`USB_OTG` USB-C)** | DFU microSD flashing & USB RNDIS setup (`192.168.7.1`) | **Connected for first-time setup** in the app wizard; optional later |
+| **`CN11` (`ST-LINK` micro-USB)** | Linux serial console (`115200 8N1`) | Disconnected (advanced debugging only) |
+| **`SW1` (`BOOT0` / `BOOT2`)** | `ON / ON` (`1 / 1`) = Normal boot from microSD<br>`OFF / OFF` (`0 / 0`) = Forced USB Boot (DFU flash) | Set to **`ON / ON`** |
 
 ---
 
-## Installazione e Avvio Rapido
+## Installation & Quick Start
 
-### 1. Lato PC Windows (Installer o Simulatore)
+### 1. Windows PC (Installer or Simulator)
 
-1. Esegui l'installer **`DeskPanel_Setup.exe`** (generabile con `.\scripts\build-all.ps1` o scaricabile dalla sezione *Releases*):
-   - Installa `desk_panel_agent.exe` senza richiedere privilegi di amministratore;
-   - Configura l'avvio silenzioso automatico al login di Windows;
-   - Aggiunge il collegamento **Desk Panel MP157** nel Menu Start.
-2. Per testare subito l'intera dashboard sul PC anche **senza scheda fisica**, avvia il simulatore `800×480` collegato in tempo reale all'agent Rust:
+1. Run the bilingual installer **`DeskPanel_Setup.exe`** (built via `.\scripts\build-all.ps1` or downloaded from *Releases*):
+   - Installs `desk_panel_agent.exe` per-user without requiring admin rights;
+   - Enables silent background autostart on login and restarts automatically after in-app updates;
+   - Adds the **Desk Panel MP157** Start Menu shortcut.
+2. To preview the full `800×480` dashboard immediately **without physical hardware**, launch the Win32 simulator connected live to the Rust agent:
    ```powershell
    .\scripts\run-simulator.ps1 -OpenSettings
    ```
 
-### 2. Lato Scheda STM32MP157F-DK2 (Primo Avvio e Wi-Fi)
+### 2. STM32MP157F-DK2 Board (First Boot & USB Setup Wizard)
 
-Puoi scegliere tra due sistemi operativi compatibili sulla microSD personale (la microSD originale ST non va mai toccata):
+Use your own microSD card (keep the factory ST card untouched) with either supported OS:
 
-#### Opzione A — Immagine Buildroot minimale inclusa *(Consigliata: ~28 MB compressi, zero loghi U-Boot/kernel, avvio rapido)*
-1. Imposta gli switch `SW1` sul retro su `OFF / OFF`, collega `CN6` (alimentazione) e `CN7` (dati al PC) e flasha `buildroot\dist\flashlayout\flash.tsv` *(Binaries path = `...\buildroot\dist\flashlayout`)* con **STM32CubeProgrammer** (o genera da zero in WSL con `.\scripts\build-buildroot.ps1`).
-2. Riporta `SW1` su `ON / ON` e riavvia: `desk_panel` parte automaticamente subito dopo `eudev` senza Weston né splash ST.
-3. Dalla console seriale (`CN11`), imposta una sola volta il Wi-Fi 2.4 GHz:
-   ```sh
-   /home/root/desk_panel/setup_wifi.sh "NOME_WIFI_2.4GHZ" "PASSWORD_WIFI"
-   ```
+#### Option A — Minimal Buildroot Image *(Recommended: fast boot, zero ST splash logos, SSH off by default)*
+1. Flip `SW1` switches to `OFF / OFF`, connect `CN6` (power) and `CN7` (data to PC), and flash `buildroot\dist\flashlayout\flash.tsv` *(Binaries path = `...\buildroot\dist\flashlayout`)* with **STM32CubeProgrammer** (or build from source in WSL via `.\scripts\build-buildroot.ps1`).
+2. Switch `SW1` back to `ON / ON` and reboot while leaving `CN7` plugged in: Windows detects the USB network (`192.168.7.1`) and the PC app opens the **5-step setup wizard** to configure Wi-Fi, LAN security code and SSH toggle without using a serial console.
 
-#### Opzione B — OpenSTLinux Starter Package ST
-1. **Scrittura OpenSTLinux sulla microSD** (es. *SanDisk microSDHC 32 GB UHS-I*):
-   - Imposta `SW1` su `OFF / OFF`, collega `CN6` + `CN7` e scrivi il layout `.tsv` dello *Starter Package* ST tramite **STM32CubeProgrammer** (procedura dettagliata in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md)), poi riporta `SW1` su `ON / ON`.
-2. **Deploy del Firmware, Avvio Automatico e Rimozione Splash ST (opzionale)**:
-   Dal PC Windows, invia il binario statico ARM (`firmware/dist/desk_panel`), attiva il servizio all'avvio e nascondi in modo reversibile lo splash ST con un solo comando *(supportato su entrambe le immagini)*:
+#### Option B — ST OpenSTLinux Starter Package
+1. **Flash OpenSTLinux to microSD** (step-by-step instructions in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md)), then set `SW1` back to `ON / ON`.
+2. **Deploy Firmware & Autostart Service**:
    ```powershell
-   .\scripts\deploy-board.ps1 <IP_BOARD> -InstallService -HideStSplash -StartNow
+   .\scripts\deploy-board.ps1 <BOARD_IP> -InstallService -HideStSplash -StartNow
    ```
-3. **Configurazione Wi-Fi 2.4 GHz (Modalità 1 solo cavo)**:
-   Dalla console seriale (`CN11`) o via SSH, esegui `/home/root/desk_panel/setup_wifi.sh "NOME_WIFI_2.4GHZ" "PASSWORD_WIFI"`. Lasciando poi solo l'alimentazione su `CN6`, l'agent Rust sul PC rileverà automaticamente la board sulla rete locale via **UDP Auto-Discovery (`:7777`)**.
+3. **2.4 GHz Wi-Fi Setup**: complete the in-app setup wizard or run `/home/root/desk_panel/setup_wifi.sh "WIFI_24GHZ_SSID" "WIFI_PASSWORD"`. Once connected, you can unplug `CN7` and run with power only on `CN6` via **UDP Auto-Discovery (`:7777`)**.
 
 ---
 
-## Compilazione da Sorgenti
+## Building from Source
 
-### Prerequisiti su Windows 11
-- **MinGW-w64 (GCC + WinRes)**, **CMake** e **Ninja**
+### Windows 11 Prerequisites
+- **MinGW-w64 (GCC + WinRes)**, **CMake** and **Ninja**
 - **Rust (`stable-x86_64-pc-windows-gnu`)**
-- **.NET 8 SDK** *(per l'helper opzionale PawnIO)* e **Inno Setup 6** *(per creare `DeskPanel_Setup.exe`)*
-- *(Opzionale per ricompilare il binario ARM Linux)*: **WSL2 (`Ubuntu 24.04`)** con `gcc-arm-linux-gnueabihf`, `cmake` e `ninja-build`
+- **.NET 8 SDK** *(optional PawnIO CPU temperature helper)* and **Inno Setup 6** *(to package `DeskPanel_Setup.exe`)*
+- *(Optional to rebuild the Linux ARM binary or Buildroot image)*: **WSL2 (`Ubuntu 24.04`)** with `gcc-arm-linux-gnueabihf`, `cmake` and `ninja-build`
 
-### Clone e Build Completa
+### Clone & Full Build
 
 ```powershell
 git clone --recurse-submodules https://github.com/zChronoX/DeskPanel.git
 cd DeskPanel
 
-# Compila Simulatore Win32, Helper PawnIO, Agent Rust e Installer DeskPanel_Setup.exe
-# (aggiungi -BuildArm per ricompilare anche firmware/dist/desk_panel via WSL)
+# Builds Win32 Simulator, PawnIO Helper, Rust Agent, and DeskPanel_Setup.exe
+# (add -BuildArm to cross-compile firmware/dist/desk_panel in WSL too)
 .\scripts\build-all.ps1 -BuildArm
 ```
 
 ---
 
-## Controlli Rapidi e Scorciatoie
+## Quick Controls & Shortcuts
 
-| Input sulla Board / Simulatore | Azione |
+| Board / Simulator Input | Action |
 | :--- | :--- |
-| **Swipe Orizzontale Sinistra / Destra** | Scorre tra le 7 schermate principali (`Home ↔ Musica ↔ Meteo ↔ Shortcuts ↔ Audio ↔ Gaming ↔ Orologio Ambient`) o torna alla Home da *Dettaglio* / *Impostazioni* |
-| **Tap su card CPU / GPU** *(tasti `C` / `G`)* | Apre la vista **Dettaglio ultimi 60 secondi** con **Top 5 processi CPU / VRAM** |
-| **Tasto `F`** *(solo Simulatore)* | Apre la schermata **Gaming** |
-| **Tap su `⚙`** *(tasto `S`)* | Apre/chiude le **Impostazioni** sulla board |
-| **Pulsante fisico `USER1`** *(tasto `M`)* | Attiva/disattiva il **Muto Audio Master** oppure **Muto Microfono** (configurabile) con notifica OSD |
-| **Pulsante fisico `USER2`** *(tasto `B`)* | 1° tocco: **Orologio StandBy attenuato** · 2° tocco: **Buio totale (`0%`)** |
-| **Tasto `T` / `D`** *(solo Simulatore)* | Alterna tema Chiaro/Scuro (`T`) o modalità Demo (`D`) |
+| **Horizontal Swipe Left / Right** | Cycle across the 7 main screens (`Home ↔ Music ↔ Weather ↔ Shortcuts ↔ Audio ↔ Gaming ↔ Ambient Clock`) or return Home from *Detail* / *Settings* |
+| **Tap CPU / GPU card** *(keys `C` / `G`)* | Open **60-second Detail** view with **Top 5 CPU / VRAM processes** |
+| **Key `F`** *(Simulator only)* | Open **Gaming** screen |
+| **Tap `⚙`** *(key `S`)* | Toggle on-board **Settings** |
+| **Physical button `USER1`** *(key `M`)* | Toggle **Master Audio Mute** or **Mic Mute** (configurable) with OSD toast |
+| **Physical button `USER2`** *(key `B`)* | 1st press: **Dimmed Ambient Clock** · 2nd press: **Blackout (`0%`)** |
+| **Key `T` / `D`** *(Simulator only)* | Toggle Light/Dark theme (`T`) or Demo mode (`D`) |
 
 ---
 
-## To Do / To Test
+## License
 
-Idee e ottimizzazioni future raccolte in [`docs/progetto-dashboard-mp157.md`](docs/progetto-dashboard-mp157.md) (sezioni 8 e 9):
-
-- [ ] **Ottimizzazione CPU board (`< 30%` budget)** *(To Test)*: profilare rotazione software LVGL/DRM ed eliminare eventuali ridisegni superflui sulla Home.
-- [ ] **Riepilogo fine partita** *(To Test)*: card temporanea al termine di una sessione di gioco con FPS medi, `1% low`, picchi termici e durata.
-
----
-
-## Licenza
-
-Distribuito sotto licenza **[MIT](LICENSE)**.
+Licensed under the **[MIT](LICENSE)** License.

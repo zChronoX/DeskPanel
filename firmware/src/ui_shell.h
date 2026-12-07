@@ -31,5 +31,8 @@ void dp_ui_shell_set_accent(dp_accent_id_t accent);
 void dp_ui_shell_handle_key(uint32_t key);
 void dp_ui_shell_hw_button(int button_id);
 bool dp_ui_shell_wake_if_blackout(void);
+void dp_ui_shell_show_demo_gaming_summary(bool with_rtss);
+void dp_ui_shell_show_demo_notify(int kind);
+void dp_ui_shell_set_demo_two_pc(bool enabled);
 
 #endif /* DP_UI_SHELL_H */

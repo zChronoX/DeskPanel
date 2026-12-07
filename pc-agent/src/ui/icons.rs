@@ -231,23 +231,9 @@ pub fn icon_arrow_up_down(p: &Painter, rect: Rect, up: bool, color: Color32) {
     }
 }
 
-pub const SHORTCUT_ICONS: [(&str, &str); 16] = [
-    ("globe", "Web"),
-    ("chat", "Chat"),
-    ("music", "Musica"),
-    ("video", "Video"),
-    ("code", "Codice"),
-    ("mic", "Mic."),
-    ("vol", "Audio"),
-    ("crop", "Schermo"),
-    ("lock", "Blocco"),
-    ("pulse", "Monitor"),
-    ("folder", "Cartella"),
-    ("gamepad", "Gioco"),
-    ("display", "App"),
-    ("play", "Media"),
-    ("terminal", "Shell"),
-    ("gear", "Sistema"),
+pub const SHORTCUT_ICON_NAMES: [&str; 16] = [
+    "globe", "chat", "music", "video", "code", "mic", "vol", "crop",
+    "lock", "pulse", "folder", "gamepad", "display", "play", "terminal", "gear",
 ];
 
 pub fn draw_shortcut_icon(p: &Painter, rect: Rect, icon: &str, color: Color32) {
@@ -413,4 +399,170 @@ pub fn draw_sparkline(p: &Painter, rect: Rect, values: &[f32], color: Color32) {
     }
     p.add(Shape::mesh(mesh));
     p.add(Shape::line(pts, Stroke::new(2.0_f32, color)));
+}
+
+/// Tacche di potenza del segnale Wi-Fi (1..=4)
+pub fn icon_wifi_bars(
+    p: &Painter,
+    rect: Rect,
+    bars: u8,
+    active_col: Color32,
+    muted_col: Color32,
+) {
+    let r = rect.shrink(rect.width() * 0.12);
+    let gap = 2.2_f32;
+    let bar_w = ((r.width() - gap * 3.0) / 4.0).max(2.2);
+    for i in 0..4u8 {
+        let frac = 0.32 + (i as f32) * 0.226;
+        let bh = r.height() * frac;
+        let bx = r.left() + (i as f32) * (bar_w + gap);
+        let br = Rect::from_min_max(
+            Pos2::new(bx, r.bottom() - bh),
+            Pos2::new(bx + bar_w, r.bottom()),
+        );
+        let col = if i < bars { active_col } else { muted_col };
+        p.rect_filled(br, Rounding::same(1.3), col);
+    }
+}
+
+/// Icona occhio per mostrare/nascondere password (con sbarra quando nascosta)
+pub fn icon_eye(p: &Painter, rect: Rect, visible: bool, color: Color32) {
+    let st = Stroke::new(1.5_f32, color);
+    let r = rect.shrink(rect.width() * 0.16);
+    let c = r.center();
+    let rx = r.width() * 0.48;
+    let ry = r.height() * 0.30;
+
+    let mut top_arc = Vec::with_capacity(13);
+    let mut bot_arc = Vec::with_capacity(13);
+    for i in 0..=12 {
+        let t = (i as f32 / 12.0) * std::f32::consts::PI;
+        let x = c.x - rx * t.cos();
+        let dy = ry * t.sin();
+        top_arc.push(Pos2::new(x, c.y - dy));
+        bot_arc.push(Pos2::new(x, c.y + dy));
+    }
+    p.add(Shape::line(top_arc, st));
+    p.add(Shape::line(bot_arc, st));
+    p.circle_stroke(c, r.width() * 0.14, st);
+
+    if !visible {
+        p.line_segment(
+            [
+                Pos2::new(r.left() + 1.5, r.bottom() - 1.5),
+                Pos2::new(r.right() - 1.5, r.top() + 1.5),
+            ],
+            st,
+        );
+    }
+}
+
+/// Cerchio con segno di spunta vettoriale (passi completati / riepilogo finale)
+pub fn icon_check_circle(p: &Painter, rect: Rect, color: Color32) {
+    let st = Stroke::new(1.7_f32, color);
+    let r = rect.shrink(rect.width() * 0.12);
+    let c = r.center();
+    let rad = r.width().min(r.height()) * 0.46;
+    p.circle_stroke(c, rad, st);
+    let pts = vec![
+        Pos2::new(c.x - rad * 0.42, c.y + rad * 0.02),
+        Pos2::new(c.x - rad * 0.10, c.y + rad * 0.34),
+        Pos2::new(c.x + rad * 0.46, c.y - rad * 0.28),
+    ];
+    p.add(Shape::line(pts, st));
+}
+
+/// Illustrazione minimale della board STM32MP157F-DK2 con la porta USB-C CN7 evidenziata
+pub fn draw_cn7_board_diagram(
+    p: &Painter,
+    rect: Rect,
+    dark: bool,
+    accent: Color32,
+    ok_col: Color32,
+    ink: Color32,
+    sub: Color32,
+    usb_found: bool,
+) {
+    let bg = if dark {
+        Color32::from_rgba_unmultiplied(11, 22, 38, 210)
+    } else {
+        Color32::from_rgba_unmultiplied(234, 244, 253, 225)
+    };
+    let border_col = if dark {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+    } else {
+        Color32::from_rgba_unmultiplied(14, 34, 54, 28)
+    };
+    p.rect(rect, Rounding::same(18.0), bg, Stroke::new(1.0_f32, border_col));
+
+    // Sagoma scheda STM32MP157F-DK2
+    let bw = rect.width() * 0.62;
+    let bh = rect.height() * 0.62;
+    let board_r = Rect::from_min_size(
+        Pos2::new(rect.left() + rect.width() * 0.08, rect.center().y - bh * 0.5),
+        Vec2::new(bw, bh),
+    );
+    let pcb_fill = if dark {
+        Color32::from_rgb(0x14, 0x26, 0x3E)
+    } else {
+        Color32::from_rgb(0xFF, 0xFF, 0xFF)
+    };
+    p.rect(
+        board_r,
+        Rounding::same(12.0),
+        pcb_fill,
+        Stroke::new(1.5_f32, sub),
+    );
+
+    // Display 4" interno
+    let scr_r = board_r.shrink2(Vec2::new(bw * 0.10, bh * 0.14));
+    let scr_fill = if dark {
+        Color32::from_rgb(0x0B, 0x16, 0x26)
+    } else {
+        Color32::from_rgb(0xE7, 0xF1, 0xFB)
+    };
+    p.rect(
+        scr_r,
+        Rounding::same(7.0),
+        scr_fill,
+        Stroke::new(1.0_f32, border_col),
+    );
+
+    // Porta CN6 (alimentazione, in basso a sinistra, discreta)
+    let cn6_r = Rect::from_center_size(
+        Pos2::new(board_r.left(), board_r.bottom() - bh * 0.24),
+        Vec2::new(8.0, 16.0),
+    );
+    p.rect_filled(cn6_r, Rounding::same(3.0), sub);
+
+    // Porta CN7 USB-C OTG (lato destro, evidenziata con alone)
+    let highlight = if usb_found { ok_col } else { accent };
+    let [hr, hg, hb, _] = highlight.to_srgba_unmultiplied();
+    let cn7_c = Pos2::new(board_r.right(), board_r.center().y);
+    p.circle_filled(cn7_c, 16.0, Color32::from_rgba_unmultiplied(hr, hg, hb, 42));
+    let cn7_r = Rect::from_center_size(cn7_c, Vec2::new(10.0, 20.0));
+    p.rect_filled(cn7_r, Rounding::same(4.0), highlight);
+
+    // Cavo USB-C da CN7 verso l'icona del PC a destra
+    let pc_r = Rect::from_center_size(
+        Pos2::new(rect.right() - rect.width() * 0.13, rect.center().y),
+        Vec2::new(34.0, 26.0),
+    );
+    p.line_segment(
+        [Pos2::new(cn7_r.right() + 2.0, cn7_c.y), Pos2::new(pc_r.left() - 3.0, pc_r.center().y)],
+        Stroke::new(2.2_f32, highlight),
+    );
+    icon_display(p, pc_r, ink);
+
+    // Etichetta "CN7 USB-C"
+    let lbl_galley = p.layout_no_wrap(
+        "CN7 USB-C".to_owned(),
+        crate::ui::theme::font_reg(11.0),
+        highlight,
+    );
+    p.galley(
+        Pos2::new(cn7_c.x - lbl_galley.size().x * 0.45, cn7_c.y - 29.0),
+        lbl_galley,
+        highlight,
+    );
 }

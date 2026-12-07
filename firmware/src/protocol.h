@@ -48,6 +48,32 @@ typedef struct {
 } dp_gaming_t;
 
 typedef struct {
+    bool  valid;
+    int   id;
+    char  name[40];
+    int   duration_s;
+    bool  rtss;
+    int   fps_avg;
+    int   fps_low1;
+    int   ft_avg_tenths;
+    bool  has_cpu_temp_max;
+    float cpu_temp_max;
+    bool  has_gpu_temp_max;
+    float gpu_temp_max;
+    bool  has_gpu_load_avg;
+    int   gpu_load_avg;
+} dp_gaming_summary_t;
+
+typedef struct {
+    bool    valid;
+    int64_t id;
+    char    app[32];
+    char    title[64];
+    char    body[128];
+    int     kind; /* 0 = other, 1 = message, 2 = call */
+} dp_notify_t;
+
+typedef struct {
     char name[24];
     int  val_x10;
     int  mb;
@@ -59,6 +85,8 @@ typedef struct {
     double ts;
     bool has_tz_off;
     int tz_off;
+    bool has_idle_s;
+    uint32_t idle_s;
     char token[24];
 
     /* CPU */
@@ -159,9 +187,11 @@ typedef struct {
     int shortcut_cnt;
     dp_shortcut_t shortcuts[DP_SHORTCUT_MAX];
 
-    /* Gaming + Processi su richiesta (Lotto C) */
-    dp_gaming_t    gaming;
-    int            cpu_proc_cnt;
+    /* Gaming + Processi su richiesta (Lotto C + Riepilogo J1 + Notifiche J3) */
+    dp_gaming_t         gaming;
+    dp_gaming_summary_t gaming_summary;
+    dp_notify_t         notify;
+    int                 cpu_proc_cnt;
     dp_proc_item_t cpu_procs[DP_PROC_MAX];
     int            gpu_proc_cnt;
     dp_proc_item_t gpu_procs[DP_PROC_MAX];
@@ -206,10 +236,14 @@ typedef struct {
     bool gaming_full_bright;
     bool has_gaming_fps_window;
     int  gaming_fps_window;
+    bool has_gaming_summary;
+    bool gaming_summary;
     bool has_power_cmd;
     int  power_cmd; /* 0 = wake, 1 = ambient, 2 = blackout, 3 = restart_panel, 4 = reboot_board */
     bool has_lan_token;
     char lan_token[24];
+    bool has_primary_pc;
+    char primary_pc[48];
     char prev_token[24];
     char token[24];
 } dp_board_cfg_cmd_t;
@@ -222,5 +256,6 @@ bool dp_parse_metrics_json(const char *line, dp_metrics_t *out);
  */
 const char *dp_json_escape(char *dst, size_t cap, const char *src);
 bool dp_parse_board_cfg_cmd(const char *line, dp_board_cfg_cmd_t *out);
+bool dp_gaming_summary_should_show(int last_shown_id, const dp_gaming_summary_t *sum, bool enabled);
 
 #endif /* DP_PROTOCOL_H */

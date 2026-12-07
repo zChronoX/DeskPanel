@@ -6,6 +6,7 @@
 param(
     [string]$WifiSsid = "",
     [string]$WifiPsk = "",
+    [string]$SshPassword = "",
     [string]$WslDistro = "Ubuntu-24.04",
     [string]$Branch = "st/2025.02.12",
     [switch]$RebuildArmBinary
@@ -67,8 +68,19 @@ if [ -n "__WIFI_SSID_B64__" ] && [ -n "__WIFI_PSK_B64__" ]; then
     export DP_WIFI_SSID="$(printf '%s' '__WIFI_SSID_B64__' | base64 -d)"
     export DP_WIFI_PSK="$(printf '%s' '__WIFI_PSK_B64__' | base64 -d)"
 fi
+if [ -n "__SSH_PASSWD_B64__" ]; then
+    export DP_SSH_PASSWD="$(printf '%s' '__SSH_PASSWD_B64__' | base64 -d)"
+fi
 
 OUT="$WS/output-dk2"
+# Se cambia busybox.fragment o il defconfig, forza la ricompilazione di BusyBox (udhcpd, chpasswd)
+BB_FRAG="$WS/external-desk-panel/board/stm32mp157f-dk2/busybox.fragment"
+BB_SUM_FILE="$OUT/.dp_busybox_fragment.sha256"
+BB_SUM="$(cat "$BB_FRAG" "$WS/external-desk-panel/configs/desk_panel_stm32mp157f_dk2_defconfig" | sha256sum | cut -d' ' -f1)"
+if [ -d "$OUT/build" ] && [ "$(cat "$BB_SUM_FILE" 2>/dev/null || true)" != "$BB_SUM" ]; then
+    echo "[buildroot] busybox.fragment cambiato: ricompilo BusyBox (busybox-dirclean)"
+    make -C "$OUT" busybox-dirclean 2>/dev/null || rm -rf "$OUT/build"/busybox-*
+fi
 # Se uboot-custom era configurato ma non ancora compilato, forza il ri-merge del fragment
 if [ -d "$OUT/build/uboot-custom" ] && [ ! -f "$OUT/build/uboot-custom/.stamp_built" ]; then
     rm -f "$OUT/build/uboot-custom/.stamp_configured" "$OUT/build/uboot-custom/.stamp_kconfig_fixup_done"
@@ -98,11 +110,13 @@ fi
 make -C "$OUT" -j"$(nproc)" linux
 echo "$FRAG_SUM" > "$FRAG_SUM_FILE"
 make -C "$OUT" -j"$(nproc)"
+echo "$BB_SUM" > "$BB_SUM_FILE"
 '@
 
 $ssidB64 = if ($WifiSsid) { [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($WifiSsid)) } else { "" }
 $pskB64 = if ($WifiPsk) { [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($WifiPsk)) } else { "" }
-$scriptText = $scriptText.Replace("__WSL_REPO__", $wslRepo).Replace("__BRANCH__", $Branch).Replace("__WIFI_SSID_B64__", $ssidB64).Replace("__WIFI_PSK_B64__", $pskB64)
+$sshB64 = if ($SshPassword) { [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($SshPassword)) } else { "" }
+$scriptText = $scriptText.Replace("__WSL_REPO__", $wslRepo).Replace("__BRANCH__", $Branch).Replace("__WIFI_SSID_B64__", $ssidB64).Replace("__WIFI_PSK_B64__", $pskB64).Replace("__SSH_PASSWD_B64__", $sshB64)
 [System.IO.File]::WriteAllText($runnerSh, ($scriptText -replace "`r`n", "`n"), [System.Text.UTF8Encoding]::new($false))
 
 $rDrive = $runnerSh.Substring(0, 1).ToLower()
@@ -145,19 +159,24 @@ $erc = $LASTEXITCODE
 Remove-Item $exportSh -Force -ErrorAction SilentlyContinue
 if ($erc -ne 0) { throw "Esportazione immagini Buildroot fallita." }
 
-# Con -WifiSsid/-WifiPsk l'immagine contiene la chiave della rete di casa: lo zip prende un nome
-# diverso, cosi' non si confonde con quello da pubblicare nella release (che va compilato senza).
+# Con -WifiSsid/-WifiPsk o -SshPassword l'immagine contiene credenziali personali: lo zip prende
+# un nome diverso, cosi' non si confonde con quello pubblico della release (compilato senza).
 $withWifi = [bool]($WifiSsid -and $WifiPsk)
+$withSsh  = [bool]$SshPassword
+$privSuffix = if ($withWifi -and $withSsh) { "-PRIVATA-wifi-ssh" }
+              elseif ($withWifi) { "-PRIVATA-wifi" }
+              elseif ($withSsh)  { "-PRIVATA-ssh" }
+              else { "" }
 # Versione unica del progetto: quella del firmware (firmware/src/settings.h)
 $verMatch = Select-String -Path (Join-Path $RepoRoot "firmware\src\settings.h") -Pattern 'DP_FW_VERSION "([^"]+)"'
 if (-not $verMatch) { throw "DP_FW_VERSION non trovata in firmware\src\settings.h" }
 $ver = $verMatch.Matches[0].Groups[1].Value
-$zipName = if ($withWifi) { "DeskPanel-MP157-Buildroot-v$ver-PRIVATA-wifi.zip" } else { "DeskPanel-MP157-Buildroot-v$ver.zip" }
+$zipName = "DeskPanel-MP157-Buildroot-v$ver$privSuffix.zip"
 $zipPath = Join-Path $distDir $zipName
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path "$flashDir\*" -DestinationPath $zipPath -CompressionLevel Optimal
 Get-ChildItem $distDir | Select-Object Name, Length, LastWriteTime
 Write-Host "Immagine Buildroot pronta in buildroot\dist\flashlayout\ e $zipPath" -ForegroundColor Green
-if ($withWifi) {
-    Write-Host "ATTENZIONE: questa immagine contiene la chiave Wi-Fi di casa. NON pubblicarla: per la release ricompila senza -WifiSsid/-WifiPsk." -ForegroundColor Yellow
+if ($privSuffix) {
+    Write-Host "ATTENZIONE: questa immagine contiene credenziali private (Wi-Fi e/o SSH). NON pubblicarla: per la release ricompila senza -WifiSsid, -WifiPsk e -SshPassword." -ForegroundColor Yellow
 }

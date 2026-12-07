@@ -99,6 +99,15 @@ static const char *const k_strings[STR_COUNT][2] = {
     [STR_GAMING_CHART_HDR]     = {"Frametime · ultimi 60 s",    "Frametime · last 60 s"},
     [STR_DETAIL_PROCS_HDR]     = {"PROCESSI PRINCIPALI",        "TOP PROCESSES"},
     [STR_DETAIL_PROCS_EMPTY]   = {"In attesa...",               "Waiting..."},
+    [STR_GSUM_HDR]             = {"RIEPILOGO PARTITA",          "SESSION SUMMARY"},
+    [STR_GSUM_TAP_CLOSE]       = {"Tocca per chiudere",         "Tap to dismiss"},
+    [STR_GSUM_AVG_FPS]         = {"MEDIA FPS",                  "AVG FPS"},
+    [STR_GSUM_DURATION]        = {"DURATA",                     "DURATION"},
+    [STR_GSUM_MAX_CPU]         = {"CPU MAX",                    "MAX CPU"},
+    [STR_GSUM_MAX_GPU]         = {"GPU MAX",                    "MAX GPU"},
+    [STR_GSUM_GPU_AVG]         = {"GPU MEDIA",                  "GPU AVG"},
+    [STR_NOTIFY_NEW]           = {"Nuova notifica",             "New notification"},
+    [STR_NOTIFY_MUTE_MIC]      = {"Muto mic",                   "Mute mic"},
 };
 
 static const char *const k_giorni_it[7] = {

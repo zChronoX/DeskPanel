@@ -98,6 +98,8 @@ pub struct BoardSettings {
     pub gaming_full_bright: bool,
     #[serde(default = "default_fps_win")]
     pub gaming_fps_window: i32, // 0 = 5s, 1 = 30s, 2 = Sessione
+    #[serde(default = "default_true")]
+    pub gaming_summary: bool,   // Mostra riepilogo fine partita per 10 s
 }
 
 fn default_night_start() -> i32 {
@@ -132,6 +134,7 @@ impl Default for BoardSettings {
             gaming_auto_open: true,
             gaming_full_bright: false,
             gaming_fps_window: default_fps_win(),
+            gaming_summary: true,
         }
     }
 }
@@ -164,6 +167,22 @@ pub struct AgentConfig {
     pub cpu_temp: bool,
     #[serde(default = "default_shortcuts")]
     pub shortcuts: Vec<ShortcutItem>,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default)]
+    pub auto_update_board: bool,
+    #[serde(default)]
+    pub app_lang: i32, // 0 = Automatica (Windows), 1 = Italiano, 2 = English
+    #[serde(default)]
+    pub notify_enabled: bool,
+    #[serde(default)]
+    pub notify_allowed_apps: Vec<String>,
+    #[serde(default)]
+    pub notify_app_only: bool,
+    #[serde(default = "default_true")]
+    pub notify_mute_night: bool,
+    #[serde(default = "default_true")]
+    pub notify_mute_gaming: bool,
     #[serde(default)]
     pub board: BoardSettings,
 }
@@ -184,17 +203,25 @@ fn default_interval() -> f64 {
     0.5
 }
 
-pub fn default_shortcuts() -> Vec<ShortcutItem> {
+pub fn default_shortcuts_for_lang(lang: crate::i18n::AppLang) -> Vec<ShortcutItem> {
+    let (mic_t, shot_t, lock_t, sys_sub) = match lang {
+        crate::i18n::AppLang::It => ("Muto microfono", "Screenshot", "Blocca PC", "Sistema"),
+        crate::i18n::AppLang::En => ("Mic mute", "Screenshot", "Lock PC", "System"),
+    };
     vec![
-        ShortcutItem { id: "sc_1".into(), title: "Discord".into(),       sub: "Chrome".into(),  kind: "url".into(), target: "https://discord.com/app".into(), icon: "chat".into() },
-        ShortcutItem { id: "sc_2".into(), title: "Reddit".into(),        sub: "Chrome".into(),  kind: "url".into(), target: "https://www.reddit.com".into(), icon: "globe".into() },
-        ShortcutItem { id: "sc_3".into(), title: "YouTube Music".into(), sub: "Chrome".into(),  kind: "url".into(), target: "https://music.youtube.com".into(), icon: "music".into() },
-        ShortcutItem { id: "sc_4".into(), title: "YouTube".into(),       sub: "Chrome".into(),  kind: "url".into(), target: "https://www.youtube.com".into(), icon: "video".into() },
-        ShortcutItem { id: "sc_5".into(), title: "GitHub".into(),        sub: "Chrome".into(),  kind: "url".into(), target: "https://github.com".into(), icon: "code".into() },
-        ShortcutItem { id: "sc_6".into(), title: "Muto microfono".into(),sub: "Sistema".into(), kind: "sys".into(), target: "mic_mute".into(), icon: "mic".into() },
-        ShortcutItem { id: "sc_7".into(), title: "Screenshot".into(),    sub: "Win + Shift + S".into(), kind: "sys".into(), target: "screenclip".into(), icon: "crop".into() },
-        ShortcutItem { id: "sc_8".into(), title: "Blocca PC".into(),     sub: "Win + L".into(), kind: "sys".into(), target: "lock_pc".into(), icon: "lock".into() },
+        ShortcutItem { id: "sc_1".into(), title: "Discord".into(),  sub: "Chrome".into(),        kind: "url".into(), target: "https://discord.com/app".into(), icon: "chat".into() },
+        ShortcutItem { id: "sc_2".into(), title: "Reddit".into(),   sub: "Chrome".into(),        kind: "url".into(), target: "https://www.reddit.com".into(), icon: "globe".into() },
+        ShortcutItem { id: "sc_3".into(), title: "YouTube Music".into(), sub: "Chrome".into(),   kind: "url".into(), target: "https://music.youtube.com".into(), icon: "music".into() },
+        ShortcutItem { id: "sc_4".into(), title: "YouTube".into(),  sub: "Chrome".into(),        kind: "url".into(), target: "https://www.youtube.com".into(), icon: "video".into() },
+        ShortcutItem { id: "sc_5".into(), title: "GitHub".into(),   sub: "Chrome".into(),        kind: "url".into(), target: "https://github.com".into(), icon: "code".into() },
+        ShortcutItem { id: "sc_6".into(), title: mic_t.into(),      sub: sys_sub.into(),         kind: "sys".into(), target: "mic_mute".into(), icon: "mic".into() },
+        ShortcutItem { id: "sc_7".into(), title: shot_t.into(),     sub: "Win + Shift + S".into(), kind: "sys".into(), target: "screenclip".into(), icon: "crop".into() },
+        ShortcutItem { id: "sc_8".into(), title: lock_t.into(),     sub: "Win + L".into(),       kind: "sys".into(), target: "lock_pc".into(), icon: "lock".into() },
     ]
+}
+
+pub fn default_shortcuts() -> Vec<ShortcutItem> {
+    default_shortcuts_for_lang(crate::i18n::detect_windows_ui_lang())
 }
 
 impl Default for AgentConfig {
@@ -212,6 +239,14 @@ impl Default for AgentConfig {
             interval: default_interval(),
             cpu_temp: false,
             shortcuts: default_shortcuts(),
+            auto_check_updates: true,
+            auto_update_board: false,
+            app_lang: 0,
+            notify_enabled: false,
+            notify_allowed_apps: Vec::new(),
+            notify_app_only: false,
+            notify_mute_night: true,
+            notify_mute_gaming: true,
             board: BoardSettings::default(),
         }
     }
@@ -295,6 +330,14 @@ impl AgentConfig {
         self.board.night_end_min = self.board.night_end_min.clamp(0, 23 * 60 + 59);
         self.board.night_brightness = self.board.night_brightness.clamp(10, 80);
         self.board.gaming_fps_window = self.board.gaming_fps_window.clamp(0, 2);
+        self.app_lang = self.app_lang.clamp(0, 2);
+        self.notify_allowed_apps = self
+            .notify_allowed_apps
+            .iter()
+            .map(|s| s.trim().chars().take(32).collect::<String>())
+            .filter(|s| !s.is_empty())
+            .take(24)
+            .collect();
     }
 }
 
@@ -434,6 +477,10 @@ pub struct BoardDiag {
     pub ip: String,
     pub iface: String,
     pub wifi_dbm: i32,
+    #[serde(default)]
+    pub wifi_ip: String,
+    #[serde(default)]
+    pub ssh_enabled: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -465,6 +512,19 @@ pub struct LivePreview {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct MultiPcStatus {
+    pub own_host: String,
+    pub standby: bool,
+    pub pc_count: u8,
+    pub active_pc: String,
+    pub primary_pc: String,
+    pub other_pc: String,
+    pub other_pc_active: bool,
+    pub other_pc_gaming: bool,
+    pub rejected_msg: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DaemonSnapshot {
     pub connected: bool,
     pub active_target: String,
@@ -476,4 +536,16 @@ pub struct DaemonSnapshot {
     pub bundled_fw_available: bool,
     pub bundled_fw_version: String,
     pub fw_ota: FwOtaStatus,
+    #[serde(default)]
+    pub wifi_scan: crate::board_setup::WifiScanState,
+    #[serde(default)]
+    pub wifi_setup: crate::board_setup::WifiSetupStatus,
+    #[serde(default)]
+    pub ssh_setup: crate::board_setup::SshSetupStatus,
+    #[serde(default)]
+    pub offer_setup_wizard: bool,
+    #[serde(default)]
+    pub app_update: crate::updater::AppUpdateStatus,
+    #[serde(default)]
+    pub multi_pc: MultiPcStatus,
 }

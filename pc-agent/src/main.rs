@@ -1,18 +1,22 @@
 #![windows_subsystem = "windows"]
 
 mod audio;
+mod board_setup;
 mod collectors;
 mod config;
 mod daemon;
 mod discovery_logic;
 mod fw_ota;
 mod gaming;
+mod i18n;
 mod media;
 mod media_meta;
+mod notifications;
 mod nvml;
 mod supervise;
 mod tray;
 mod ui;
+mod updater;
 mod weather;
 
 use serde_json::json;
@@ -38,8 +42,24 @@ fn main() {
         .position(|a| a == "--page")
         .and_then(|i| args.get(i + 1))
         .and_then(|s| s.parse::<usize>().ok());
+    let start_wizard_step = args
+        .iter()
+        .position(|a| a == "--wizard-step")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| s.parse::<usize>().ok())
+        .or_else(|| if args.iter().any(|a| a == "--wizard") { Some(1) } else { None });
+    let lang_override = args
+        .iter()
+        .position(|a| a == "--lang")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|s| match s.to_ascii_lowercase().as_str() {
+            "it" | "ita" => Some(i18n::AppLang::It),
+            "en" | "eng" => Some(i18n::AppLang::En),
+            _ => None,
+        });
 
-    let is_settings = args.iter().any(|a| a == "--settings") || dump_ui_path.is_some();
+    let is_settings =
+        args.iter().any(|a| a == "--settings" || a == "--wizard") || dump_ui_path.is_some();
     let is_autostart = args.iter().any(|a| a == "--autostart" || a == "--tray" || a == "--silent");
     let is_once = args.iter().any(|a| a == "--once");
 
@@ -60,6 +80,7 @@ fn main() {
             &cpu_temp,
             &ping,
             collectors::DetailMode::None,
+            false,
         );
         if let Some(out_idx) = args.iter().position(|a| a == "--out") {
             if let Some(p) = args.get(out_idx + 1) {
@@ -89,7 +110,14 @@ fn main() {
                 }
             }
         }
-        ui::run_settings_window(dump_ui_path, dump_dark, dump_page, is_demo);
+        ui::run_settings_window(
+            dump_ui_path,
+            dump_dark,
+            dump_page,
+            start_wizard_step,
+            is_demo,
+            lang_override,
+        );
         return;
     }
 

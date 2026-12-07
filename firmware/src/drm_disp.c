@@ -9,6 +9,8 @@
 #ifndef _WIN32
 
 #include "drm_disp.h"
+#include "drm_clip.h"
+#include "perf_diag.h"
 
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
@@ -41,6 +43,8 @@ typedef struct {
     uint8_t *rot_buf;
     size_t   rot_buf_size;
     bool     frame_dirty;
+    bool     skip_dirtyfb;
+    dp_clip_accum_t clips;
 } dp_drm_t;
 
 static dp_drm_t g_drm = {.fd = -1};
@@ -298,15 +302,42 @@ static void drm_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_
             uint8_t *dst = d->map + (size_t)y * d->pitch + (size_t)cx1 * px_size;
             memcpy(dst, s, copy_bytes);
         }
+        dp_clip_add(&d->clips, cx1, cy1, cx2, cy2, d->width, d->height);
         d->frame_dirty = true;
     }
 
     if (lv_display_flush_is_last(disp) && d->frame_dirty) {
         /* Alcuni driver (pannelli in command mode) aggiornano lo schermo solo dopo DIRTYFB */
-        struct drm_mode_fb_dirty_cmd dirty;
-        memset(&dirty, 0, sizeof(dirty));
-        dirty.fb_id = d->fb_id;
-        (void)ioctl(d->fd, DRM_IOCTL_MODE_DIRTYFB, &dirty);
+        if (!d->skip_dirtyfb) {
+            struct drm_mode_fb_dirty_cmd dirty;
+            struct drm_clip_rect kclips[DP_DRM_MAX_CLIPS];
+            const dp_clip_rect_t *cr = NULL;
+            uint32_t nclips = dp_clip_get(&d->clips, &cr);
+
+            memset(&dirty, 0, sizeof(dirty));
+            dirty.fb_id = d->fb_id;
+            if (nclips > 0 && cr) {
+                if (nclips > DP_DRM_MAX_CLIPS) {
+                    nclips = DP_DRM_MAX_CLIPS;
+                }
+                for (uint32_t i = 0; i < nclips; i++) {
+                    kclips[i].x1 = cr[i].x1;
+                    kclips[i].y1 = cr[i].y1;
+                    kclips[i].x2 = cr[i].x2;
+                    kclips[i].y2 = cr[i].y2;
+                }
+                dirty.num_clips = nclips;
+                dirty.clips_ptr = (uint64_t)(uintptr_t)kclips;
+            }
+            if (dp_perf_is_enabled()) {
+                uint64_t t0 = dp_perf_now_us();
+                (void)ioctl(d->fd, DRM_IOCTL_MODE_DIRTYFB, &dirty);
+                dp_perf_record_dirtyfb(dp_perf_now_us() - t0, dirty.num_clips);
+            } else {
+                (void)ioctl(d->fd, DRM_IOCTL_MODE_DIRTYFB, &dirty);
+            }
+        }
+        dp_clip_reset(&d->clips);
         d->frame_dirty = false;
     }
     lv_display_flush_ready(disp);
@@ -318,6 +349,13 @@ lv_display_t *dp_drm_display_create(const char *card_path)
     if (!card_path || !card_path[0]) {
         card_path = "/dev/dri/card0";
     }
+    const char *nd = getenv("DESK_PANEL_NO_DIRTYFB");
+    d->skip_dirtyfb = (nd && strcmp(nd, "1") == 0);
+    if (d->skip_dirtyfb) {
+        fprintf(stderr, "[drm] DIRTYFB disabilitato (DESK_PANEL_NO_DIRTYFB=1)\n");
+    }
+    dp_clip_reset(&d->clips);
+
     d->fd = open(card_path, O_RDWR | O_CLOEXEC);
     if (d->fd < 0) {
         fprintf(stderr, "[drm] impossibile aprire %s: %s\n", card_path, strerror(errno));

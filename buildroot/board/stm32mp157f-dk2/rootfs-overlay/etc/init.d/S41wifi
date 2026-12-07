@@ -23,11 +23,14 @@ start() {
             i=$((i + 1))
         done
 
-        if [ -d /sys/class/net/wlan0 ] && [ -s "$WPA_CONF" ]; then
+        if [ -d /sys/class/net/wlan0 ]; then
+            # Porta comunque su wlan0 (serve per la scansione reti nell'immagine pubblica senza Wi-Fi)
             ip link set wlan0 up 2>/dev/null || ifconfig wlan0 up 2>/dev/null || true
-            mkdir -p /var/run/wpa_supplicant
-            wpa_supplicant -B -i wlan0 -c "$WPA_CONF" >/var/log/wpa_supplicant.log 2>&1 || true
-            udhcpc -b -R -i wlan0 -x hostname:"$(hostname)" -p /run/udhcpc.wlan0.pid >/dev/null 2>&1 || true
+            if [ -s "$WPA_CONF" ]; then
+                mkdir -p /var/run/wpa_supplicant
+                wpa_supplicant -B -i wlan0 -c "$WPA_CONF" >/var/log/wpa_supplicant.log 2>&1 || true
+                udhcpc -b -R -i wlan0 -x hostname:"$(hostname)" -p /run/udhcpc.wlan0.pid >/dev/null 2>&1 || true
+            fi
         fi
     ) </dev/null >/dev/null 2>&1 &
 }
@@ -38,6 +41,8 @@ stop() {
         rm -f "$p"
     done
     killall wpa_supplicant 2>/dev/null || true
+    ip addr flush dev wlan0 2>/dev/null || true
+    rm -f /var/log/wpa_supplicant.log
 }
 
 case "${1:-}" in

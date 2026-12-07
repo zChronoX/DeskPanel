@@ -21,10 +21,6 @@ pub const ACCENT_DARK_RGB: [(u8, u8, u8); 6] = [
     (0xDF, 0x52, 0x7E), // Borgogna
 ];
 
-pub const ACCENT_NAMES: [&str; 6] = [
-    "Ghiaccio", "Salvia", "Ambra", "Lavanda", "Grafite", "Borgogna",
-];
-
 #[derive(Clone, Copy)]
 pub struct GlassTheme {
     pub dark: bool,

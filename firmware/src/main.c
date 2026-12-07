@@ -11,6 +11,7 @@
 #include "drm_disp.h"
 #endif
 #include "net_rx.h"
+#include "perf_diag.h"
 #include "settings.h"
 #include "ui_shell.h"
 #include "ui_theme.h"
@@ -345,7 +346,9 @@ int main(int argc, char **argv)
     uint16_t port = 7777;
     bool demo_mode = false;
     const char *dump_dir = NULL;
+    const char *start_screen = NULL;
     int wait_live_ms = 0;
+    int exit_after_ms = 0;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--demo") == 0) {
@@ -367,6 +370,10 @@ int main(int argc, char **argv)
             dump_dir = argv[++i];
         } else if (strcmp(argv[i], "--wait-live-ms") == 0 && i + 1 < argc) {
             wait_live_ms = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--screen") == 0 && i + 1 < argc) {
+            start_screen = argv[++i];
+        } else if (strcmp(argv[i], "--exit-after-ms") == 0 && i + 1 < argc) {
+            exit_after_ms = atoi(argv[++i]);
         }
     }
 
@@ -460,6 +467,19 @@ int main(int argc, char **argv)
     lv_lock();
     dp_theme_init((cfg->theme_mode == 1) ? DP_THEME_DARK : DP_THEME_LIGHT, (dp_accent_id_t)cfg->accent);
     dp_ui_shell_init(demo_mode);
+    if (start_screen) {
+        if (strcmp(start_screen, "music") == 0) dp_ui_shell_show_screen(DP_SCREEN_MUSIC);
+        else if (strcmp(start_screen, "weather") == 0) dp_ui_shell_show_screen(DP_SCREEN_WEATHER);
+        else if (strcmp(start_screen, "shortcuts") == 0) dp_ui_shell_show_screen(DP_SCREEN_SHORTCUTS);
+        else if (strcmp(start_screen, "audio") == 0) dp_ui_shell_show_screen(DP_SCREEN_AUDIO);
+        else if (strcmp(start_screen, "ambient") == 0) dp_ui_shell_show_screen(DP_SCREEN_AMBIENT);
+        else if (strcmp(start_screen, "settings") == 0) dp_ui_shell_show_screen(DP_SCREEN_SETTINGS);
+        else if (strcmp(start_screen, "detail_cpu") == 0) dp_ui_shell_open_detail(false);
+        else if (strcmp(start_screen, "detail_gpu") == 0) dp_ui_shell_open_detail(true);
+        else if (strcmp(start_screen, "gaming") == 0) dp_ui_shell_show_screen(DP_SCREEN_GAMING);
+        else dp_ui_shell_show_screen(DP_SCREEN_HOME);
+    }
+    dp_perf_init(disp);
 #ifdef _WIN32
     if (refr_tmr) {
         lv_timer_resume(refr_tmr);
@@ -552,11 +572,64 @@ int main(int argc, char **argv)
         snprintf(path, sizeof(path), "%s/p4_osd_toast.bmp", dump_dir);
         save_snapshot_bmp(path);
 
+        dp_ui_shell_set_theme(DP_THEME_LIGHT);
+        dp_ui_shell_show_screen(DP_SCREEN_HOME);
+        dp_ui_shell_show_demo_gaming_summary(true);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_gaming_summary_light.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_DARK);
+        dp_ui_shell_show_screen(DP_SCREEN_HOME);
+        dp_ui_shell_show_demo_gaming_summary(true);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_gaming_summary_dark.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_DARK);
+        dp_ui_shell_show_screen(DP_SCREEN_HOME);
+        dp_ui_shell_show_demo_gaming_summary(false);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_gaming_summary_nortss_dark.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_LIGHT);
+        dp_ui_shell_show_screen(DP_SCREEN_HOME);
+        dp_ui_shell_show_demo_notify(1);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_notify_msg_light.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_DARK);
+        dp_ui_shell_show_screen(DP_SCREEN_GAMING);
+        dp_ui_shell_show_demo_notify(2);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_notify_call_dark.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_LIGHT);
+        dp_ui_shell_set_demo_two_pc(true);
+        dp_ui_shell_show_screen(DP_SCREEN_HOME);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_home_two_pc_light.bmp", dump_dir);
+        save_snapshot_bmp(path);
+
+        dp_ui_shell_set_theme(DP_THEME_DARK);
+        dp_ui_shell_show_screen(DP_SCREEN_HOME);
+        lv_refr_now(NULL);
+        snprintf(path, sizeof(path), "%s/p4_home_two_pc_dark.bmp", dump_dir);
+        save_snapshot_bmp(path);
+        dp_ui_shell_set_demo_two_pc(false);
+
         dp_net_rx_stop();
         return 0;
     }
 
+    uint32_t loop_t0 = lv_tick_get();
     while (1) {
+        if (exit_after_ms > 0 && (int)(lv_tick_get() - loop_t0) >= exit_after_ms) {
+            break;
+        }
         uint32_t wait_ms = lv_timer_handler();
         if (wait_ms > 33) {
             wait_ms = 33;

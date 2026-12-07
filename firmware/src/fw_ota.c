@@ -153,7 +153,7 @@ static void ota_abort(const char *msg)
         char esc[128], cmd[256];
         dp_json_escape(esc, sizeof(esc), msg);
         snprintf(cmd, sizeof(cmd), "{\"cmd\":\"fw_status\",\"state\":\"error\",\"pct\":0,\"msg\":\"%s\"}", esc);
-        dp_net_send_cmd(cmd);
+        dp_net_send_cmd_all(cmd);
     }
 }
 
@@ -277,7 +277,11 @@ bool dp_fw_ota_handle_line(const char *line, const char *req_token)
         }
 #endif
         snprintf(g_ota.tmp_path, sizeof(g_ota.tmp_path), "%s.new", g_ota.target_path);
+#ifdef _WIN32
         g_ota.fp = fopen(g_ota.tmp_path, "wb");
+#else
+        g_ota.fp = fopen(g_ota.tmp_path, "wbe"); /* "e" = O_CLOEXEC */
+#endif
         if (!g_ota.fp) {
             ota_abort("Impossibile aprire il file temporaneo sulla board");
             return true;
@@ -296,7 +300,7 @@ bool dp_fw_ota_handle_line(const char *line, const char *req_token)
         g_ota.expected_sha[64] = '\0';
         g_ota.active = true;
 
-        dp_net_send_cmd("{\"cmd\":\"fw_status\",\"state\":\"sending\",\"pct\":0,\"msg\":\"Pronto a ricevere\"}");
+        dp_net_send_cmd_all("{\"cmd\":\"fw_status\",\"state\":\"sending\",\"pct\":0,\"msg\":\"Pronto a ricevere\"}");
         return true;
     }
 
@@ -340,7 +344,7 @@ bool dp_fw_ota_handle_line(const char *line, const char *req_token)
             g_ota.last_pct = pct;
             char msg[160];
             snprintf(msg, sizeof(msg), "{\"cmd\":\"fw_status\",\"state\":\"sending\",\"pct\":%d,\"msg\":\"Ricevuto %d%%\"}", pct, pct);
-            dp_net_send_cmd(msg);
+            dp_net_send_cmd_all(msg);
         }
         return true;
     }
@@ -374,12 +378,12 @@ bool dp_fw_ota_handle_line(const char *line, const char *req_token)
         return true;
     }
     g_ota.active = false;
-    dp_net_send_cmd("{\"cmd\":\"fw_status\",\"state\":\"done\",\"pct\":100,\"msg\":\"Firmware installato, riavvio in corso...\"}");
+    dp_net_send_cmd_all("{\"cmd\":\"fw_status\",\"state\":\"done\",\"pct\":100,\"msg\":\"Firmware installato, riavvio in corso...\"}");
     g_pending_restart = 1;
 #else
     remove(g_ota.tmp_path);
     g_ota.active = false;
-    dp_net_send_cmd("{\"cmd\":\"fw_status\",\"state\":\"done\",\"pct\":100,\"msg\":\"Verifica SHA-256 OK (simulatore Win32)\"}");
+    dp_net_send_cmd_all("{\"cmd\":\"fw_status\",\"state\":\"done\",\"pct\":100,\"msg\":\"Verifica SHA-256 OK (simulatore Win32)\"}");
 #endif
     return true;
 }

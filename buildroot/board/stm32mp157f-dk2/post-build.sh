@@ -57,10 +57,18 @@ if [ ! -f "$DP_DST/licenses/GoogleSansFlex-OFL.txt" ]; then
 fi
 chmod 0755 "$DP_DST/desk_panel" "$DP_DST/run_board.sh" "$DP_DST/setup_wifi.sh"
 
-# Permessi eseguibili init scripts e script wifi
-chmod 0755 "${TARGET_DIR}/etc/init.d/S20desk-panel" "${TARGET_DIR}/etc/init.d/S41wifi"
-sed -i 's/\r$//' "${TARGET_DIR}/etc/init.d/S20desk-panel" "${TARGET_DIR}/etc/init.d/S41wifi" \
-    "${TARGET_DIR}/etc/default/dropbear" "${TARGET_DIR}/etc/network/interfaces"
+# Permessi eseguibili init scripts e file di configurazione
+chmod 0755 "${TARGET_DIR}/etc/init.d/S20desk-panel" \
+           "${TARGET_DIR}/etc/init.d/S30usbgadget" \
+           "${TARGET_DIR}/etc/init.d/S41wifi" \
+           "${TARGET_DIR}/etc/init.d/S50dropbear"
+sed -i 's/\r$//' "${TARGET_DIR}/etc/init.d/S20desk-panel" \
+    "${TARGET_DIR}/etc/init.d/S30usbgadget" \
+    "${TARGET_DIR}/etc/init.d/S41wifi" \
+    "${TARGET_DIR}/etc/init.d/S50dropbear" \
+    "${TARGET_DIR}/etc/default/dropbear" \
+    "${TARGET_DIR}/etc/udhcpd-usb0.conf" \
+    "${TARGET_DIR}/etc/network/interfaces"
 
 # 3. Configurazione Wi-Fi facoltativa passata solo al build locale (mai committata)
 # Buildroot riusa output/target tra una build e l'altra: senza SSID/password il file di una
@@ -101,8 +109,10 @@ ssid, psk = sys.argv[1], sys.argv[2]
 if not 8 <= len(psk) <= 63:
     sys.exit("ERRORE: la password Wi-Fi deve avere da 8 a 63 caratteri")
 raw = ssid.encode("utf-8")
+if not (1 <= len(raw) <= 32):
+    sys.exit("ERRORE: SSID Wi-Fi deve avere da 1 a 32 byte UTF-8")
 key = pbkdf2_sha1(psk.encode("utf-8"), raw, 4096, 32).hex()
-if raw.isascii() and ssid.isprintable() and '"' not in ssid:
+if raw.isascii() and ssid.isprintable() and '"' not in ssid and '\\' not in ssid:
     ssid_line = 'ssid="%s"' % ssid
 else:
     ssid_line = "ssid=" + raw.hex()
@@ -114,6 +124,76 @@ print("\tpsk=" + key)
 print("}")
 PY
     chmod 0600 "${TARGET_DIR}/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
+fi
+
+# 3b. Accesso SSH: spento di default nell'immagine pubblica, con password di root bloccata (*).
+# Buildroot riusa output/target: si cancellano sempre flag e hash ereditati da build precedenti
+# prima di applicare un eventuale -SshPassword privato.
+SSH_FLAG="${TARGET_DIR}/etc/desk_panel/ssh_enabled"
+SHADOW_FILE="${TARGET_DIR}/etc/shadow"
+rm -f "$SSH_FLAG"
+if [ ! -f "$SHADOW_FILE" ]; then
+    echo "ERRORE: ${SHADOW_FILE} mancante" >&2
+    exit 1
+fi
+PY3_SYS=/usr/bin/python3
+[ -x "$PY3_SYS" ] || PY3_SYS=python3
+"$PY3_SYS" - "$SHADOW_FILE" <<'PY'
+import os, subprocess, sys
+
+shadow_path = sys.argv[1]
+ssh_pw = os.environ.get("DP_SSH_PASSWD", "")
+
+if ssh_pw:
+    if not (8 <= len(ssh_pw) <= 64) or ":" in ssh_pw or not all(0x20 <= ord(c) <= 0x7E for c in ssh_pw):
+        sys.exit("ERRORE: la password SSH deve avere da 8 a 64 caratteri ASCII stampabili senza ':'")
+    openssl_bin = "/usr/bin/openssl" if os.path.exists("/usr/bin/openssl") else "openssl"
+    res = subprocess.run(
+        [openssl_bin, "passwd", "-6", "-stdin"],
+        input=ssh_pw.encode("ascii"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+    )
+    pw_field = res.stdout.decode("ascii").strip()
+    if not pw_field.startswith("$6$"):
+        sys.exit("ERRORE: hash SHA-512 openssl passwd non valido")
+else:
+    pw_field = "*"
+
+with open(shadow_path, "r", encoding="utf-8") as f:
+    lines = f.readlines()
+
+found_root = False
+new_lines = []
+for ln in lines:
+    if ln.startswith("root:"):
+        parts = ln.rstrip("\r\n").split(":")
+        parts[1] = pw_field
+        new_lines.append(":".join(parts) + "\n")
+        found_root = True
+    else:
+        new_lines.append(ln)
+
+if not found_root:
+    sys.exit("ERRORE: utente root assente in /etc/shadow")
+
+tmp_path = shadow_path + ".tmp"
+with open(tmp_path, "w", encoding="utf-8") as f:
+    f.writelines(new_lines)
+os.chmod(tmp_path, 0o600)
+os.replace(tmp_path, shadow_path)
+PY
+
+if [ -n "${DP_SSH_PASSWD:-}" ]; then
+    mkdir -p "${TARGET_DIR}/etc/desk_panel"
+    : > "$SSH_FLAG"
+    chmod 0644 "$SSH_FLAG"
+else
+    if [ -e "$SSH_FLAG" ] || ! grep -q '^root:\*:' "$SHADOW_FILE"; then
+        echo "ERRORE: verifica sicurezza SSH immagine pubblica fallita" >&2
+        exit 1
+    fi
 fi
 
 # 4. Firmware Wi-Fi Broadcom / Murata 1DX per STM32MP157F-DK2

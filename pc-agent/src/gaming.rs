@@ -29,6 +29,23 @@ pub struct GamingMetrics {
     pub fps_win: i32,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct GamingSummary {
+    pub id: u32,
+    pub name: String,
+    pub duration_s: u32,
+    pub rtss: bool,
+    pub fps_avg: u16,
+    pub fps_low1: u16,
+    pub frametime_avg_ms: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_temp_max: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_temp_max: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_load_avg: Option<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RtssAppEntry {
     pub pid: u32,
@@ -66,6 +83,12 @@ pub struct GamingTracker {
     last_seen_active: Option<Instant>,
     last_sample_at: Instant,
     samples: VecDeque<FtSample>,
+    session_cpu_temp_max: Option<f32>,
+    session_gpu_temp_max: Option<f32>,
+    session_gpu_load_sum: u64,
+    session_gpu_load_cnt: u32,
+    session_seq: u32,
+    pending_summary: Option<GamingSummary>,
 }
 
 const EXCLUDED_EXES: &[&str] = &[
@@ -338,6 +361,64 @@ pub fn compute_fps_stats(frametimes_ms: &[f32]) -> (u16, u16) {
     (avg_fps, low1_fps)
 }
 
+/// Costruisce il riepilogo di fine sessione; restituisce `None` per sessioni sotto i 60 secondi.
+pub fn finalize_session_summary(
+    id: u32,
+    name: &str,
+    duration_s: u32,
+    frametimes_ms: &[f32],
+    cpu_temp_max: Option<f32>,
+    gpu_temp_max: Option<f32>,
+    gpu_load_sum: u64,
+    gpu_load_cnt: u32,
+) -> Option<GamingSummary> {
+    if duration_s < 60 || id == 0 {
+        return None;
+    }
+    let valid_fts: Vec<f32> = frametimes_ms
+        .iter()
+        .copied()
+        .filter(|ft| ft.is_finite() && *ft > 0.1 && *ft < 2000.0)
+        .collect();
+    let (fps_avg, fps_low1) = compute_fps_stats(&valid_fts);
+    let frametime_avg_ms = if valid_fts.is_empty() {
+        0.0
+    } else {
+        let avg = valid_fts.iter().sum::<f32>() / valid_fts.len() as f32;
+        (avg * 10.0).round() / 10.0
+    };
+    let rtss = fps_avg > 0;
+    let gpu_load_avg = (gpu_load_cnt > 0)
+        .then(|| ((gpu_load_sum as f64 / gpu_load_cnt as f64).round().clamp(0.0, 100.0)) as u8);
+    let clean_name: String = if name.trim().is_empty() {
+        "Game".into()
+    } else {
+        name.trim().chars().take(36).collect()
+    };
+    Some(GamingSummary {
+        id,
+        name: clean_name,
+        duration_s,
+        rtss,
+        fps_avg,
+        fps_low1,
+        frametime_avg_ms,
+        cpu_temp_max: cpu_temp_max.map(|t| (t * 10.0).round() / 10.0),
+        gpu_temp_max: gpu_temp_max.map(|t| (t * 10.0).round() / 10.0),
+        gpu_load_avg,
+    })
+}
+
+fn update_max_temp(slot: &mut Option<f32>, v: Option<f32>) {
+    let Some(t) = v.filter(|x| x.is_finite() && *x > 0.0 && *x < 150.0) else {
+        return;
+    };
+    *slot = Some(match *slot {
+        Some(prev) => prev.max(t),
+        None => t,
+    });
+}
+
 impl GamingTracker {
     pub fn new() -> Self {
         Self {
@@ -350,14 +431,35 @@ impl GamingTracker {
             last_seen_active: None,
             last_sample_at: Instant::now() - Duration::from_secs(1),
             samples: VecDeque::with_capacity(512),
+            session_cpu_temp_max: None,
+            session_gpu_temp_max: None,
+            session_gpu_load_sum: 0,
+            session_gpu_load_cnt: 0,
+            session_seq: 0,
+            pending_summary: None,
         }
     }
 
-    pub fn poll(&mut self, gpu_load: Option<u32>, fps_win: i32) -> GamingMetrics {
+    pub fn take_pending_summary(&mut self) -> Option<GamingSummary> {
+        self.pending_summary.take()
+    }
+
+    pub fn poll(
+        &mut self,
+        cpu_temp: Option<f32>,
+        gpu_load: Option<u32>,
+        gpu_temp: Option<f32>,
+        fps_win: i32,
+        collect_rtss: bool,
+    ) -> GamingMetrics {
         let now = Instant::now();
         let fps_win = fps_win.clamp(0, 2);
 
-        let rtss_entries = read_live_rtss();
+        let rtss_entries = if collect_rtss {
+            read_live_rtss()
+        } else {
+            None
+        };
         let rtss_open = rtss_entries.is_some();
 
         // Aggiorna timestamp avanzamento frame per ogni voce RTSS
@@ -431,10 +533,20 @@ impl GamingTracker {
                     self.session_start = Some(now);
                     self.last_seen_active = Some(now);
                     self.samples.clear();
+                    self.session_cpu_temp_max = None;
+                    self.session_gpu_temp_max = None;
+                    self.session_gpu_load_sum = 0;
+                    self.session_gpu_load_cnt = 0;
                 }
             }
 
             if self.active_pid == pid {
+                update_max_temp(&mut self.session_cpu_temp_max, cpu_temp);
+                update_max_temp(&mut self.session_gpu_temp_max, gpu_temp);
+                if let Some(gl) = gpu_load {
+                    self.session_gpu_load_sum += u64::from(gl.min(100));
+                    self.session_gpu_load_cnt += 1;
+                }
                 if let Some(ft_ms) = ft_opt {
                     if now.duration_since(self.last_sample_at) >= Duration::from_millis(SAMPLE_MIN_MS) {
                         self.last_sample_at = now;
@@ -454,11 +566,35 @@ impl GamingTracker {
                     .map(|t| now.duration_since(t) >= Duration::from_millis(STOP_DEBOUNCE_MS))
                     .unwrap_or(true);
                 if expired {
+                    let duration_s = match (self.session_start, self.last_seen_active) {
+                        (Some(s), Some(e)) => e.saturating_duration_since(s).as_secs() as u32,
+                        (Some(s), None) => now.saturating_duration_since(s).as_secs() as u32,
+                        _ => 0,
+                    };
+                    let fts: Vec<f32> = self.samples.iter().map(|s| s.ft_ms).collect();
+                    let next_id = self.session_seq.wrapping_add(1).max(1);
+                    if let Some(sum) = finalize_session_summary(
+                        next_id,
+                        &self.active_name,
+                        duration_s,
+                        &fts,
+                        self.session_cpu_temp_max,
+                        self.session_gpu_temp_max,
+                        self.session_gpu_load_sum,
+                        self.session_gpu_load_cnt,
+                    ) {
+                        self.session_seq = next_id;
+                        self.pending_summary = Some(sum);
+                    }
                     self.active_pid = 0;
                     self.active_name.clear();
                     self.session_start = None;
                     self.last_seen_active = None;
                     self.samples.clear();
+                    self.session_cpu_temp_max = None;
+                    self.session_gpu_temp_max = None;
+                    self.session_gpu_load_sum = 0;
+                    self.session_gpu_load_cnt = 0;
                 }
             }
         }
@@ -577,5 +713,53 @@ mod tests {
         assert!(!is_excluded_exe("D:\\Games\\DOOM\\DOOMEternalx64vk.exe"));
         assert!(has_game_path_marker("E:\\SteamLibrary\\steamapps\\common\\Hades\\Hades.exe"));
         assert!(!has_game_path_marker("C:\\Windows\\System32\\notepad.exe"));
+    }
+
+    #[test]
+    fn summary_discarded_for_short_session() {
+        let fts = vec![8.0f32; 50];
+        assert!(finalize_session_summary(1, "Hades", 59, &fts, Some(68.0), Some(72.0), 800, 10).is_none());
+        assert!(finalize_session_summary(0, "Hades", 120, &fts, Some(68.0), Some(72.0), 800, 10).is_none());
+    }
+
+    #[test]
+    fn summary_with_rtss_computes_fps_low1_frametime_and_max_temps() {
+        let mut fts = vec![7.0f32; 99];
+        fts.push(20.0);
+        let sum = finalize_session_summary(
+            4,
+            "Cyberpunk 2077",
+            1845,
+            &fts,
+            Some(74.4),
+            Some(69.8),
+            92 + 88,
+            2,
+        )
+        .expect("summary expected");
+        assert_eq!(sum.id, 4);
+        assert_eq!(sum.name, "Cyberpunk 2077");
+        assert_eq!(sum.duration_s, 1845);
+        assert!(sum.rtss);
+        assert!((138..=142).contains(&sum.fps_avg));
+        assert_eq!(sum.fps_low1, 50);
+        assert!((sum.frametime_avg_ms - 7.1).abs() < 0.05);
+        assert_eq!(sum.cpu_temp_max, Some(74.4));
+        assert_eq!(sum.gpu_temp_max, Some(69.8));
+        assert_eq!(sum.gpu_load_avg, Some(90));
+    }
+
+    #[test]
+    fn summary_without_rtss_keeps_duration_and_peak_temps() {
+        let sum = finalize_session_summary(7, "Elden Ring", 900, &[], None, Some(76.2), 270, 3)
+            .expect("summary without RTSS expected");
+        assert_eq!(sum.id, 7);
+        assert!(!sum.rtss);
+        assert_eq!(sum.fps_avg, 0);
+        assert_eq!(sum.fps_low1, 0);
+        assert_eq!(sum.frametime_avg_ms, 0.0);
+        assert_eq!(sum.cpu_temp_max, None);
+        assert_eq!(sum.gpu_temp_max, Some(76.2));
+        assert_eq!(sum.gpu_load_avg, Some(90));
     }
 }
